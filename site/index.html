@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>storagexx: can a wave medium do arithmetic?</title>
+  <meta name="description" content="storagexx tests whether a nonlinear electromagnetic medium can multiply numbers, and whether it could ever be practical. Explore the results, or train the search in your own browser.">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="viz-root">
+
+  <nav class="nav">
+    <a class="brand" href="#top">
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M2 12c2.5-6 5-6 7.5 0s5 6 7.5 0 3.5-4 5-2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+      storagexx
+    </a>
+    <div class="nav-links">
+      <a href="#how">How it works</a>
+      <a href="#results">Results</a>
+      <a href="#scorecard">Scorecard</a>
+      <a href="https://github.com/Issimonmutunga/storagexx">GitHub</a>
+    </div>
+  </nav>
+
+  <header class="hero" id="top">
+    <p class="eyebrow">Research programme 01 · Electromagnetic emergent computing</p>
+    <h1>Can a wave medium do arithmetic?</h1>
+    <p class="lede">storagexx sends two numbers into a simulated nonlinear material as waves and checks whether the material itself works out their product. A self-training search then hunts for the best possible setup, so we can judge honestly whether this could ever be <em>practical</em>.</p>
+    <div class="hero-cta">
+      <a class="btn primary big" href="#results" data-tab="reference">See the results</a>
+      <a class="btn big" href="#results" data-tab="live">Train it in your browser</a>
+    </div>
+    <div class="hero-verdict" id="hero-verdict" hidden>
+      <span class="eyebrow">Current verdict</span>
+      <p id="hero-verdict-text"></p>
+    </div>
+  </header>
+
+  <section class="how" id="how">
+    <h2>How it works</h2>
+    <ol class="steps">
+      <li>
+        <span class="step-n">1</span>
+        <h3>Encode</h3>
+        <p>Each number becomes the strength of a wave: <b>a</b> rides on one frequency, <b>b</b> on another.</p>
+      </li>
+      <li>
+        <span class="step-n">2</span>
+        <h3>Mix</h3>
+        <p>Both waves pass through a nonlinear material (χ<sup>(2)</sup>). It creates a new wave at the <i>sum</i> frequency, whose strength is a × b.</p>
+      </li>
+      <li>
+        <span class="step-n">3</span>
+        <h3>Read out</h3>
+        <p>A simple, strictly linear detector listens at the sum frequency, so it can't do the multiplying itself.</p>
+      </li>
+      <li>
+        <span class="step-n">4</span>
+        <h3>Check</h3>
+        <p>Every answer is compared with real multiplication. A control run with the nonlinearity switched off must fail.</p>
+      </li>
+    </ol>
+    <p class="note">The search then tries thousands of setups (frequencies, wave strength, listening time, detector resolution) in a noisy, drifting material, keeps the best and breeds new ones. That's what "trains itself" means here.</p>
+  </section>
+
+  <section class="results" id="results">
+    <div class="results-head">
+      <h2>Results</h2>
+      <div class="tabs" role="tablist">
+        <button role="tab" id="tab-reference" aria-selected="true" data-tab="reference">Reference run</button>
+        <button role="tab" id="tab-live" aria-selected="false" data-tab="live">Live in your browser</button>
+      </div>
+    </div>
+
+    <div id="live-panel" class="engine card" hidden>
+      <div class="engine-main">
+        <div>
+          <h3 id="engine-title">Run the search yourself</h3>
+          <p id="engine-text" class="muted">This runs the same Python code as the research version, in your browser, with nothing sent to a server. The first start downloads about 30 MB (the Python runtime, NumPy and SciPy). Progress is saved in this browser.</p>
+          <div class="progress" id="progress" hidden><div class="bar" id="progress-bar"></div></div>
+        </div>
+        <div class="engine-buttons">
+          <button class="btn primary" id="engine-start" type="button">Start training</button>
+          <button class="btn" id="engine-reset" type="button" hidden>Reset</button>
+        </div>
+      </div>
+      <details class="advanced">
+        <summary>Advanced: change the material and what the search optimises</summary>
+        <form id="env-form" class="form">
+          <fieldset>
+            <legend>Material and detector</legend>
+            <label>Linear background χ1 <input name="chi1" type="number" step="0.1" value="1.0"></label>
+            <label>Computing nonlinearity χ2 <input name="chi2" type="number" step="0.05" value="0.2"></label>
+            <label>Parasitic nonlinearity χ3 <input name="chi3" type="number" step="0.01" value="0.05"></label>
+            <label>Detector noise σ <input name="noise_std" type="number" step="0.005" value="0.02"></label>
+            <label>χ2 drift (fraction) <input name="drift" type="number" step="0.01" value="0.05"></label>
+          </fieldset>
+          <fieldset>
+            <legend>Search priorities</legend>
+            <label>Penalty for slow readout <input name="latency" type="number" step="0.1" value="0.5"></label>
+            <label>Penalty for energy use <input name="energy" type="number" step="0.05" value="0.1"></label>
+            <label>Reward for drift robustness <input name="w_drift" type="number" step="0.1" value="0"></label>
+          </fieldset>
+          <p class="muted small">Applying these starts a fresh run and replaces your saved progress.</p>
+          <button class="btn" type="submit">Apply and restart</button>
+        </form>
+      </details>
+    </div>
+
+    <div class="verdict card">
+      <div class="verdict-icon" id="verdict-icon" aria-hidden="true"></div>
+      <div>
+        <span class="eyebrow" id="verdict-label">Verdict</span>
+        <p class="verdict-text" id="verdict">Loading…</p>
+        <p class="muted small" id="source-meta"></p>
+      </div>
+    </div>
+
+    <div class="tiles">
+      <div class="tile"><span class="tile-label">Setups tested</span><span class="tile-value" id="t-evals">—</span><span class="tile-note" id="t-gens"></span></div>
+      <div class="tile"><span class="tile-label">Best precision</span><span class="tile-value" id="t-bits">—</span><span class="tile-note">bits, freshly calibrated</span></div>
+      <div class="tile"><span class="tile-label">Precision if the material drifts</span><span class="tile-value" id="t-drift">—</span><span class="tile-note" id="t-drift-note">bits, no recalibration</span></div>
+      <div class="tile"><span class="tile-label">Readout work per answer</span><span class="tile-value" id="t-macs">—</span><span class="tile-note">operations (a digital multiply is 1)</span></div>
+    </div>
+
+    <div class="best card">
+      <h3>The best overall setup found</h3>
+      <p class="muted small">Best balance of precision, listening time and energy, so it can be a little less precise than the single most precise setup.</p>
+      <p class="best-sentence" id="best-sentence">—</p>
+      <dl class="kv" id="best-kv"></dl>
+    </div>
+
+    <div class="grid2">
+      <figure class="card">
+        <figcaption>
+          <h3>Is the search still learning?</h3>
+          <p class="muted">Score of the best setup and of a typical one, after each round. A flat line means it has converged.</p>
+        </figcaption>
+        <div class="legend" id="lc-legend"></div>
+        <div class="chart" id="learning-chart"></div>
+        <details class="table-view"><summary>Show as table</summary><div id="learning-table"></div></details>
+      </figure>
+      <figure class="card">
+        <figcaption>
+          <h3>Precision costs energy</h3>
+          <p class="muted">Each dot is one tested setup. Orange dots are the best trade-offs: no other setup is both more precise and cheaper.</p>
+        </figcaption>
+        <div class="legend" id="sc-legend"></div>
+        <div class="chart" id="scatter-chart"></div>
+        <details class="table-view"><summary>Show best trade-offs as table</summary><div id="pareto-table"></div></details>
+      </figure>
+    </div>
+  </section>
+
+  <section class="scorecard" id="scorecard">
+    <h2>Feasibility scorecard</h2>
+    <p class="muted">Each question has a fixed pass mark, set before the search ran. Hover or tap a card for the measured value and threshold.</p>
+    <div class="cards" id="criteria"></div>
+  </section>
+
+  <section class="more">
+    <details class="card">
+      <summary><h3>Top 15 setups</h3></summary>
+      <div class="scroll"><table class="data" id="top-table"></table></div>
+    </details>
+    <div class="card downloads">
+      <div>
+        <h3>Get the data</h3>
+        <p class="muted">Download every tested setup for the run you're viewing.</p>
+      </div>
+      <div class="engine-buttons">
+        <button class="btn" id="dl-csv" type="button">Download CSV</button>
+        <button class="btn" id="dl-json" type="button">Download JSON</button>
+      </div>
+    </div>
+  </section>
+
+  <footer class="footer">
+    <p><b>Read this before quoting the results.</b> This is a simulation of an idealised material: it responds instantly, loses no energy, and has no dispersion, phase matching or manufacturing variation. It shows whether the <i>method</i> holds up and where the hard problems are. It is not experimental evidence.</p>
+    <p class="muted">storagexx · <a href="https://github.com/Issimonmutunga/storagexx">source on GitHub</a> · <a href="https://github.com/Issimonmutunga/storagexx/blob/main/BLUEPRINT.md">research blueprint</a></p>
+  </footer>
+
+  <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
+</div>
+<script src="app.js" type="module"></script>
+</body>
+</html>

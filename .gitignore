@@ -24,3 +24,7 @@ runs/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Built for the static site
+site/*.whl
+site/wheel.json

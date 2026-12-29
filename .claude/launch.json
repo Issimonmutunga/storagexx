@@ -6,6 +6,12 @@
       "runtimeExecutable": ".venv/Scripts/python.exe",
       "runtimeArgs": ["-m", "storagexx.web", "--port", "8000"],
       "port": 8000
+    },
+    {
+      "name": "storagexx-pages",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "http.server", "8001", "--directory", "site"],
+      "port": 8001
     }
   ]
 }

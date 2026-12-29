@@ -123,6 +123,22 @@ decoder spends about 1000 multiply-accumulates to read out one product. This exp
 validates the method (encode → physics → linear readout → independent verification, with
 controls), not an efficient multiplier.
 
+## Public site (GitHub Pages)
+
+**https://issimonmutunga.github.io/storagexx/** is a beginner-friendly explainer. It shows the
+reference run's results and scorecard, and it can train the search live in the visitor's
+browser. Live training runs the *same* storagexx Python package through
+[Pyodide](https://pyodide.org) in a Web Worker: no server, nothing uploaded, and progress
+saved in the browser's IndexedDB.
+
+- Source: [`site/`](site/). Deployed by [`.github/workflows/pages.yml`](.github/workflows/pages.yml),
+  which runs the tests, builds the wheel and publishes `site/` plus the wheel.
+- Reference data: `site/data/reference.json`, exported from a local discovery run with
+  `python scripts/build_reference.py`. Re-export and push to update it.
+- Preview locally: build the wheel into `site/` (`pip wheel . --no-deps -w site`), write
+  `site/wheel.json` as `{"wheel": "<filename>"}`, then run
+  `python -m http.server 8001 --directory site`.
+
 ## Discovery site: self-training feasibility assessment
 
 ```powershell
