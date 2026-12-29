@@ -327,9 +327,10 @@ function engineUI() {
   btn.textContent = l.engine === "running" ? "Pause" : l.engine === "paused" || l.rows.length ? "Resume training" : "Start training";
 }
 
-function ensureWorker() {
+function ensureWorker(build) {
   if (worker) return;
-  worker = new Worker("worker.js");
+  // Versioned URL so a new deployment is never shadowed by a cached worker.
+  worker = new Worker(`worker.js?v=${encodeURIComponent(build || "dev")}`);
   worker.onmessage = async (ev) => {
     const m = ev.data, l = state.live;
     if (m.type === "loading") {
@@ -365,10 +366,12 @@ async function startOrPause() {
   if (l.engine === "running") { worker.postMessage({ type: "pause" }); return; }
   if (l.ready) { l.engine = "running"; worker.postMessage({ type: "run", generations: l.gens }); engineUI(); return; }
   l.engine = "loading"; engineUI();
-  ensureWorker();
-  let wheel = "storagexx-0.1.0.dev0-py3-none-any.whl";
-  try { wheel = (await (await fetch("wheel.json", { cache: "no-store" })).json()).wheel; } catch { /* use default */ }
-  worker.postMessage({ type: "init", wheelUrl: new URL(wheel, location.href).href });
+  let manifest = { wheel: "storagexx-0.1.0.dev0-py3-none-any.whl", build: "dev" };
+  try { manifest = { ...manifest, ...(await (await fetch("wheel.json", { cache: "no-store" })).json()) }; } catch { /* use default */ }
+  ensureWorker(manifest.build);
+  const wheelUrl = new URL(manifest.wheel, location.href);
+  wheelUrl.searchParams.set("v", manifest.build);
+  worker.postMessage({ type: "init", wheelUrl: wheelUrl.href });
 }
 
 async function resetLive(env = state.live.env, weights = state.live.weights) {

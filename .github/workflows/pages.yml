@@ -45,7 +45,10 @@ jobs:
           rm -f _site/*.whl _site/wheel.json
           cp dist/*.whl _site/
           WHEEL=$(basename dist/*.whl)
-          echo "{\"wheel\": \"$WHEEL\"}" > _site/wheel.json
+          BUILD=${GITHUB_SHA::12}
+          echo "{\"wheel\": \"$WHEEL\", \"build\": \"$BUILD\"}" > _site/wheel.json
+          # Cache-bust page assets so each deploy is picked up immediately.
+          sed -i "s|href=\"style.css\"|href=\"style.css?v=$BUILD\"|; s|src=\"app.js\"|src=\"app.js?v=$BUILD\"|" _site/index.html
           touch _site/.nojekyll
           ls -la _site _site/data
       - uses: actions/upload-pages-artifact@v3
