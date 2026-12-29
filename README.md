@@ -122,27 +122,33 @@ decoder output nothing, and the error equals the product itself.
   second lock-in (2N instead of N multiply-accumulates). The data path stays linear, and the
   null control still fails with χ2 removed. This works fully only if χ2 drifts equally at
   the data and reference frequencies.
-- **Dispersive drift cancels only partly.** With the drift tilted across frequency,
-  `drift(f) = drift·(1 + dispersion·(f − f0)/f0)` (f0 = 100 Hz), each mixing product is
-  generated with χ2 at its own frequency (`physics.quadratic_response`). The ratiometric
-  output is then off by `χ2(f_data)/χ2(f_ref) − 1 ≈ drift·dispersion·Δf/f0`, which the
-  simulation matches. At ±5% drift:
+- **In a resonant medium, the reference cancels only part of the drift.** The medium can carry
+  a Lorentzian χ2 resonance, `χ2(f) = χ2·(1 + R/(1 − i(f − f_res)/γ))`, applied to each mixing
+  product at its own output frequency (`physics.quadratic_response`, with a complex gain that
+  also shifts phase). The sweeps use a peak 5× the background (R = 4) at 200 Hz with a 20 Hz
+  half-width. The fixed difference in χ2 between the data and reference readouts is calibrated
+  once. After that, drift moves the resonance by `res_shift` hertz. The decoded product is then
+  off by the ratio of the in-phase χ2 changes at the two readouts, minus 1
+  (`predicted_error`), which the simulation matches. Data at 72 Hz, no noise:
 
-  | Reference readout offset Δf (dispersion 1) | 2 Hz | 8 Hz | 16 Hz | 34 Hz | 64 Hz | 128 Hz |
+  | Resonance moves (Hz) | 0 | 1 | 2 | 5 | 10 | 20 |
   |---|---|---|---|---|---|---|
-  | Effective bits | 10.6 | 8.6 | 7.6 | 6.5 | 5.6 | 4.7 |
+  | No reference | exact | 10.3 | 9.3 | 8.1 | 7.1 | 6.3 |
+  | Reference at 106 Hz (closer to the peak) | exact | 10.0 | 9.0 | 7.8 | 6.9 | 6.0 |
+  | Reference at 73 Hz (1 Hz from the data) | exact | 15.9 | 14.9 | 13.6 | 12.7 | 11.9 |
 
-  | Dispersion (reference 34 Hz away) | 0 | 0.25 | 0.5 | 1 | 2 | 4 |
+  | Reference readout, resonance moved 5 Hz | 73 | 106 | 136 | 160 | 180 | 200 (peak) |
   |---|---|---|---|---|---|---|
-  | Effective bits | exact | 8.5 | 7.5 | 6.5 | 5.5 | 4.5 |
+  | Effective bits | 13.6 | 7.8 | 5.9 | 4.4 | 3.4 | 5.3 |
 
-  Each halving of `dispersion·Δf` buys one bit. The reference should sit as close to the
-  data readout as mixing collisions and the window's frequency resolution (1/T) allow.
+  A reference on the side of the peak is worse than none: it drifts more than the data does.
+  Right on the peak is less bad, because the top of the curve is flat. The reference should sit
+  next to the data readout, both well clear of the resonance's flanks.
 - Choosing the encoding is part of the computation. Carriers whose mixing products collide
   with `f1 + f2` corrupt the result. `AmplitudeEncoding.collisions()` checks for this.
 
 **What this does not show.** The medium is idealised: an instantaneous, lossless point medium
-with no dispersion or phase matching. There is no advantage over digital hardware either: the
+with no phase matching, and dispersion only as the single resonance above. There is no advantage over digital hardware either: the
 decoder spends about 1000 multiply-accumulates to read out one product. This experiment
 validates the method (encode → physics → linear readout → independent verification, with
 controls), not an efficient multiplier.
@@ -177,7 +183,7 @@ an experimenter controls: carrier frequencies, drive amplitude, readout window a
 The environment stays fixed and is not optimised: linear background χ1, computing
 nonlinearity χ2, parasitic χ3, detector noise and χ2 drift. Every candidate runs the
 Experiment 001 pipeline four times: nominal, ±drift without recalibration, and a null control
-with χ2 removed (six times if the environment sets a dispersion: both tilt signs). Each candidate can also switch on a **reference channel** (two extra carriers
+with χ2 removed (six times in a resonant medium: both directions of resonance drift). Each candidate can also switch on a **reference channel** (two extra carriers
 and a reference strength are genes too), and the search decides whether it pays off. Fitness is
 `worst-case bits − 0.5·log2(latency) − 0.1·log2(energy)`, where worst-case bits is the lower
 of calibrated and ±drift precision. The drift weight (0–1) trades worst-case against freshly
@@ -209,21 +215,24 @@ and every top setup does. Without one, no configuration beats about 5 bits under
 because a 5% gain error cannot be designed out. With one, drift stops being the limit. The
 verdict becomes *precise and drift-robust in this model*, with digital readout cost still
 failing as modelled. 
-**Dispersion study** (`python scripts/dispersion_study.py`, 150 generations per level; results
-in `site/data/dispersion.json` and on the site). The drift tilt's sign is unknown, so each
-candidate is scored on the worse of both tilts and no frequency is drift-free:
+**Resonance study** (`python scripts/resonance_study.py`, 150 generations per setting; results
+in `site/data/resonance.json` and on the site). Default environment, plus a χ2 resonance 5×
+the background at 200 Hz (20 Hz half-width) that can move either way after calibration, on top
+of the ±5% overall drift. Each candidate is scored on the worst combination of directions:
 
-| Dispersion | 0 | 0.25 | 0.5 | 1 | 2 | 4 |
+| Resonance moves (Hz) | 0 | 1 | 2 | 5 | 10 | 20 |
 |---|---|---|---|---|---|---|
-| Best bits under drift, calibration only | 5.1 | 5.1 | 5.0 | 4.9 | 5.0 | 5.1 |
-| Best bits under drift, with reference | 11.9 | 11.7 | 11.3 | 10.9 | 10.4 | 9.6 |
+| Best bits under drift, calibration only | 5.1 | 5.1 | 5.0 | 5.0 | 4.8 | 4.8 |
+| Best bits under drift, with reference | 13.9 | 12.1 | 11.7 | 11.2 | 10.9 | 11.8 |
+| Data readout of the most robust setup (Hz) | 204 | 87 | 88 | 80 | 101 | 34 |
 
-The search keeps the drift criterion passing at every level tested. It does this by placing
-the reference readout **1 Hz** from the data readout, the finest spacing the frequency grid
-and window allow, and by choosing longer windows (2–4 s), so robustness is paid for in
-latency. By the formula above, a 1 Hz offset stays above 6 bits up to a tilt of roughly 50;
-that figure is extrapolated, not simulated. A linear tilt is the gentlest kind of dispersion;
-near a material resonance, drift can change much faster with frequency.
+The drift criterion passes at every setting. The search's strategy changes with the drift.
+When the resonance holds still, it reads out *on* the peak, using the 5× stronger mixing to
+reach 13.9 bits. Once the peak can move, even by 1 Hz, it gives that up: both readouts move
+well off the peak, within 1–2 Hz of each other. This is a real trade-off: the most sensitive
+frequency is also the least stable. A single Lorentzian resonance in a medium whose loss and
+response are otherwise ideal is still a simplification; real media have several resonances,
+loss and phase matching.
 
 | Endpoint | Purpose |
 |---|---|
@@ -241,4 +250,4 @@ See [BLUEPRINT.md §11](BLUEPRINT.md#11-roadmap-first-six-months). Next up:
 - Run Experiment 001 through the coupled-mode network (resonant, dispersive medium)
 - Compare other encodings: phase, frequency/log, spatial modes (Experiment 01)
 - Meep-based 2D FDTD field engine alongside the coupled-mode model
-- Replace the linear drift tilt with a resonant (Lorentzian) χ2 whose drift is sharpest near resonance
+- Several resonances, and drift that also changes the linewidth and strength, not just the position

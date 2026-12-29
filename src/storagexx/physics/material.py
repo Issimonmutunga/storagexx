@@ -51,35 +51,39 @@ def polarisation(
 def quadratic_response(
     modes: Sequence[Mode],
     t: ArrayLike,
-    gain: Callable[[float], float] | None = None,
+    gain: Callable[[float], complex] | None = None,
 ) -> NDArray[np.float64]:
     """Second-order response ``E**2`` with a frequency-dependent gain per mixing product.
 
-    For ``E = sum_i A_i cos(w_i t + p_i)``, ``E**2`` is exactly the sum of:
+    For ``E = sum_i A_i cos(w_i t + p_i)``, ``E**2`` is exactly the sum of DC terms
+    ``A_i**2 / 2``, second harmonics ``A_i**2 / 2 * cos(2 w_i t + 2 p_i)`` and sum and difference
+    terms ``A_i A_j cos((w_i +/- w_j) t + p_i +/- p_j)`` for ``i < j``.
 
-    * DC terms ``A_i**2 / 2``;
-    * second harmonics ``A_i**2 / 2 * cos(2 w_i t + 2 p_i)``;
-    * sum and difference terms ``A_i A_j cos((w_i +/- w_j) t + p_i +/- p_j)`` for ``i < j``.
-
-    Each term is scaled by ``gain(f)`` at its own output frequency ``f`` (in hertz). With
-    ``gain`` omitted (or constant 1) the result equals ``E**2`` to rounding. This is how a
-    *dispersive* chi2, whose strength depends on the generated frequency, is modelled without
-    the spectral leakage an FFT filter would introduce on a finite window.
+    Each term is multiplied by the (possibly complex) response ``gain(f)`` at its own output
+    frequency ``f >= 0`` in hertz: its magnitude scales the term and its argument shifts the
+    term's phase, as for a driven resonance. With ``gain`` omitted the result equals ``E**2`` to
+    rounding. This models a *dispersive* chi2 without the leakage an FFT filter would add on a
+    finite window.
     """
     t = np.asarray(t, dtype=float)
     g = gain or (lambda f: 1.0)
-    out = np.zeros_like(t)
     two_pi = 2.0 * np.pi
+
+    def term(amp: float, f: float, phase: float) -> NDArray[np.float64]:
+        if f < 0:  # cos is even: express at positive frequency
+            f, phase = -f, -phase
+        resp = complex(g(f))
+        if f == 0:
+            return np.full_like(t, amp * resp.real * np.cos(phase))
+        return amp * abs(resp) * np.cos(two_pi * f * t + phase + np.angle(resp))
+
+    out = np.zeros_like(t)
     modes = list(modes)
     for i, mi in enumerate(modes):
-        out += 0.5 * mi.amplitude**2 * g(0.0)
-        out += 0.5 * mi.amplitude**2 * g(2 * mi.frequency) * np.cos(
-            two_pi * 2 * mi.frequency * t + 2 * mi.phase
-        )
+        out += term(0.5 * mi.amplitude**2, 0.0, 0.0)
+        out += term(0.5 * mi.amplitude**2, 2 * mi.frequency, 2 * mi.phase)
         for mj in modes[i + 1 :]:
             amp = mi.amplitude * mj.amplitude
-            f_sum = mi.frequency + mj.frequency
-            f_diff = mi.frequency - mj.frequency
-            out += amp * g(f_sum) * np.cos(two_pi * f_sum * t + mi.phase + mj.phase)
-            out += amp * g(abs(f_diff)) * np.cos(two_pi * f_diff * t + mi.phase - mj.phase)
+            out += term(amp, mi.frequency + mj.frequency, mi.phase + mj.phase)
+            out += term(amp, mi.frequency - mj.frequency, mi.phase - mj.phase)
     return out

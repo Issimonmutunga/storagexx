@@ -59,8 +59,13 @@ def _window_ok(fa: int, fb: int, duration: float) -> bool:
     return float((fa + fb) * duration).is_integer()
 
 
-def _fix_pair(fa: int, fb: int, duration: float, taken: set[int]) -> tuple[int, int]:
-    """Clamp a carrier pair, keep it clear of ``taken`` and give its sum whole cycles."""
+def _fix_pair(
+    fa: int, fb: int, duration: float, taken: set[int], forbid_sum: int | None = None
+) -> tuple[int, int]:
+    """Clamp a carrier pair, keep it clear of ``taken`` and give its sum whole cycles.
+
+    ``forbid_sum`` excludes one sum frequency (the other channel's readout).
+    """
     fa = int(np.clip(fa, F_MIN, F_MAX))
     fb = int(np.clip(fb, F_MIN, F_MAX))
     while fa in taken:
@@ -68,7 +73,7 @@ def _fix_pair(fa: int, fb: int, duration: float, taken: set[int]) -> tuple[int, 
     taken = taken | {fa}
     for step in range(0, 2 * (F_MAX - F_MIN)):
         cand = F_MIN + (fb - F_MIN + step) % (F_MAX - F_MIN + 1)
-        if cand not in taken and _window_ok(fa, cand, duration):
+        if cand not in taken and _window_ok(fa, cand, duration) and fa + cand != forbid_sum:
             return fa, cand
     raise AssertionError("no valid carrier")  # unreachable for the bounds above
 
@@ -85,9 +90,7 @@ def repair(c: Candidate) -> Candidate:
     drive = float(np.clip(c.drive, DRIVE_MIN, DRIVE_MAX))
     ref_drive = float(np.clip(c.ref_drive, DRIVE_MIN, DRIVE_MAX))
     bits = int(np.clip(c.adc_bits, BITS_MIN, BITS_MAX))
-    fr1, fr2 = _fix_pair(c.fr1, c.fr2, duration, {f1, f2})
-    if fr1 + fr2 == f1 + f2:
-        fr1, fr2 = _fix_pair(fr1, fr2 + 1, duration, {f1, f2})
+    fr1, fr2 = _fix_pair(c.fr1, c.fr2, duration, {f1, f2}, forbid_sum=f1 + f2)
     return Candidate(f1, f2, duration, drive, bits, bool(c.use_reference), fr1, fr2, ref_drive)
 
 

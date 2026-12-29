@@ -193,3 +193,5 @@ table.data .num { text-align: right; }
 
 .footer { margin-top: 64px; padding-top: 24px; padding-bottom: 48px; border-top: 1px solid var(--border); font-size: 14px; }
 .footer p { max-width: 90ch; margin: 0 0 10px; }
+
+.chart.small { height: 180px; }

@@ -1,0 +1,268 @@
+{
+ "generations": 150,
+ "drift": 0.05,
+ "res_freq": 200.0,
+ "res_linewidth": 20.0,
+ "res_strength": 4.0,
+ "model": "chi2(f) = chi2 (1 + drift) (1 + strength / (1 - i (f - f_res - shift) / width)); drift and shift signs unknown (worst case)",
+ "levels": [
+  {
+   "shift": 0.0,
+   "run_id": 10,
+   "evaluations": 1823,
+   "plain_drift_bits": 5.092651094305578,
+   "ref_drift_bits": 13.880021062265108,
+   "ref_share_top50": 1.0,
+   "best_ref": {
+    "f1": 124,
+    "f2": 80,
+    "fr1": 60,
+    "fr2": 136,
+    "duration": 2.0,
+    "adc_bits": 16,
+    "effective_bits": 13.91320387065826,
+    "drift_bits": 13.880021062265108,
+    "decoder_macs": 4002,
+    "data_hz": 204,
+    "ref_hz": 196,
+    "spacing_hz": 8
+   },
+   "best_plain": {
+    "f1": 132,
+    "f2": 53,
+    "duration": 1.0,
+    "adc_bits": 14,
+    "effective_bits": 13.069759402584014,
+    "drift_bits": 5.092651094305578,
+    "data_hz": 185
+   },
+   "top_data_hz": [
+    204,
+    204,
+    204,
+    204,
+    204,
+    204,
+    204,
+    204,
+    204,
+    204
+   ]
+  },
+  {
+   "shift": 1.0,
+   "run_id": 11,
+   "evaluations": 1940,
+   "plain_drift_bits": 5.0683153554836675,
+   "ref_drift_bits": 12.088137400960491,
+   "ref_share_top50": 1.0,
+   "best_ref": {
+    "f1": 12,
+    "f2": 75,
+    "fr1": 60,
+    "fr2": 26,
+    "duration": 4.0,
+    "adc_bits": 16,
+    "effective_bits": 12.160863357751488,
+    "drift_bits": 12.088137400960491,
+    "decoder_macs": 8002,
+    "data_hz": 87,
+    "ref_hz": 86,
+    "spacing_hz": 1
+   },
+   "best_plain": {
+    "f1": 12,
+    "f2": 32,
+    "duration": 0.5,
+    "adc_bits": 14,
+    "effective_bits": 10.642519774598735,
+    "drift_bits": 5.0683153554836675,
+    "data_hz": 44
+   },
+   "top_data_hz": [
+    76,
+    76,
+    76,
+    76,
+    76,
+    76,
+    76,
+    76,
+    76,
+    76
+   ]
+  },
+  {
+   "shift": 2.0,
+   "run_id": 12,
+   "evaluations": 1877,
+   "plain_drift_bits": 5.039850286841136,
+   "ref_drift_bits": 11.667629683911457,
+   "ref_share_top50": 1.0,
+   "best_ref": {
+    "f1": 10,
+    "f2": 78,
+    "fr1": 52,
+    "fr2": 38,
+    "duration": 2.0,
+    "adc_bits": 16,
+    "effective_bits": 11.908999418575263,
+    "drift_bits": 11.667629683911457,
+    "decoder_macs": 4002,
+    "data_hz": 88,
+    "ref_hz": 90,
+    "spacing_hz": 2
+   },
+   "best_plain": {
+    "f1": 5,
+    "f2": 46,
+    "duration": 1.0,
+    "adc_bits": 14,
+    "effective_bits": 11.000172994522055,
+    "drift_bits": 5.039850286841136,
+    "data_hz": 51
+   },
+   "top_data_hz": [
+    81,
+    81,
+    81,
+    81,
+    81,
+    81,
+    81,
+    81,
+    81,
+    81
+   ]
+  },
+  {
+   "shift": 5.0,
+   "run_id": 13,
+   "evaluations": 1918,
+   "plain_drift_bits": 4.977595639969787,
+   "ref_drift_bits": 11.161641787893224,
+   "ref_share_top50": 1.0,
+   "best_ref": {
+    "f1": 18,
+    "f2": 62,
+    "fr1": 59,
+    "fr2": 22,
+    "duration": 2.0,
+    "adc_bits": 14,
+    "effective_bits": 11.084188784485187,
+    "drift_bits": 11.161641787893224,
+    "decoder_macs": 4002,
+    "data_hz": 80,
+    "ref_hz": 81,
+    "spacing_hz": 1
+   },
+   "best_plain": {
+    "f1": 14,
+    "f2": 30,
+    "duration": 0.5,
+    "adc_bits": 14,
+    "effective_bits": 10.704465865964888,
+    "drift_bits": 4.977595639969787,
+    "data_hz": 44
+   },
+   "top_data_hz": [
+    76,
+    76,
+    76,
+    76,
+    76,
+    76,
+    76,
+    76,
+    76,
+    76
+   ]
+  },
+  {
+   "shift": 10.0,
+   "run_id": 14,
+   "evaluations": 2025,
+   "plain_drift_bits": 4.814444455284854,
+   "ref_drift_bits": 10.938722254655532,
+   "ref_share_top50": 1.0,
+   "best_ref": {
+    "f1": 28,
+    "f2": 73,
+    "fr1": 5,
+    "fr2": 97,
+    "duration": 2.0,
+    "adc_bits": 16,
+    "effective_bits": 11.855035331620673,
+    "drift_bits": 10.938722254655532,
+    "decoder_macs": 4002,
+    "data_hz": 101,
+    "ref_hz": 102,
+    "spacing_hz": 1
+   },
+   "best_plain": {
+    "f1": 5,
+    "f2": 46,
+    "duration": 1.0,
+    "adc_bits": 16,
+    "effective_bits": 7.484990083175648,
+    "drift_bits": 4.814444455284854,
+    "data_hz": 51
+   },
+   "top_data_hz": [
+    100,
+    100,
+    100,
+    100,
+    100,
+    100,
+    100,
+    100,
+    100,
+    100
+   ]
+  },
+  {
+   "shift": 20.0,
+   "run_id": 15,
+   "evaluations": 1929,
+   "plain_drift_bits": 4.806816026881804,
+   "ref_drift_bits": 11.805170568248064,
+   "ref_share_top50": 1.0,
+   "best_ref": {
+    "f1": 10,
+    "f2": 24,
+    "fr1": 28,
+    "fr2": 7,
+    "duration": 4.0,
+    "adc_bits": 16,
+    "effective_bits": 12.115821309332638,
+    "drift_bits": 11.805170568248064,
+    "decoder_macs": 8002,
+    "data_hz": 34,
+    "ref_hz": 35,
+    "spacing_hz": 1
+   },
+   "best_plain": {
+    "f1": 5,
+    "f2": 6,
+    "duration": 1.0,
+    "adc_bits": 16,
+    "effective_bits": 11.005930402034336,
+    "drift_bits": 4.806816026881804,
+    "data_hz": 11
+   },
+   "top_data_hz": [
+    42,
+    34,
+    34,
+    34,
+    34,
+    34,
+    34,
+    34,
+    34,
+    34
+   ]
+  }
+ ]
+}

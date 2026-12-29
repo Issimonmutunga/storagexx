@@ -19,7 +19,7 @@ FIELDS = ["effective_bits", "drift_bits", "rmse", "latency", "energy", "decoder_
 
 class Session:
     def __init__(self, env, weights, seed, rows=None, generation=0):
-        self.search = EvolutionarySearch(Environment(**env), Weights(**weights), seed=seed)
+        self.search = EvolutionarySearch(Environment.from_dict(env), Weights(**weights), seed=seed)
         self.rows = []
         self.gens = []
         if rows:

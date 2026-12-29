@@ -3,10 +3,10 @@
 Each evaluation runs the Experiment 001 pipeline four times:
 
 1. **nominal** — environment noise, ADC and nonlinearities, calibrated at nominal chi2;
-2. **drift +/-** — chi2 off by ``+/- drift`` with calibration left at nominal. With
-   ``dispersion > 0`` the drift also tilts with frequency (see ``Exp001Config.chi2_gain``)
-   with unknown sign: both tilts are tried and the worst case kept, so no frequency is free of
-   drift, and a reference channel at a different frequency cancels it only partly;
+2. **drift +/-** — chi2 off by ``+/- drift`` with calibration left at nominal. In a resonant
+   medium (``res_strength > 0``) the resonance also moves by ``+/- res_shift`` hertz; every
+   sign combination is tried and the worst kept. The shift changes chi2 most near the peak, so
+   a reference channel cancels it only where the drift is alike at both readouts;
 3. **null control** — the same configuration in a linear medium (chi2 = 0).
 
 The null control guards the search itself: a candidate whose readout still produces ``a*b``
@@ -35,9 +35,13 @@ class Environment:
     chi3: float = 0.05  # parasitic third-order response
     noise_std: float = 0.02  # detector noise per sample
     drift: float = 0.05  # fractional chi2 drift between calibration and use
-    # Frequency tilt of that drift, sign unknown: drift(f) = drift*(1 +/- dispersion*(f-f0)/f0).
-    dispersion: float = 0.0
-    dispersion_f0: float = 100.0
+    # Resonant chi2: chi2(f) = chi2 * (1 + res_strength * Lorentzian(f; res_freq, res_linewidth)).
+    # res_strength = 0 is a flat (non-dispersive) medium. res_shift is how far the resonance
+    # may move between calibration and use (either direction).
+    res_freq: float = 200.0
+    res_linewidth: float = 20.0
+    res_strength: float = 0.0
+    res_shift: float = 0.0
     dt: float = 1e-3
     n_trials: int = 48
     seed: int = 0  # common random numbers: every candidate sees the same noise draws
@@ -48,6 +52,12 @@ class Environment:
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+    @classmethod
+    def from_dict(cls, d: dict) -> Environment:
+        """Build from a stored dict, ignoring keys of retired models (e.g. ``dispersion``)."""
+        known = cls.__dataclass_fields__
+        return cls(**{k: v for k, v in d.items() if k in known})
 
 
 @dataclass(frozen=True)
@@ -123,15 +133,17 @@ def evaluate(c: Candidate, env: Environment, weights: Weights) -> Evaluation:
         input_range=c.drive,
         n_trials=env.n_trials,
         seed=env.seed,
+        res_freq=env.res_freq,
+        res_linewidth=env.res_linewidth,
+        res_strength=env.res_strength,
     )
     if c.use_reference:
         base = replace(base, ref_f1=float(c.fr1), ref_f2=float(c.fr2), ref_amp=c.ref_drive)
     nominal = run(base)
     drift_runs = [
-        run(replace(base, chi2_drift=s * env.drift, dispersion=tilt * env.dispersion,
-                    dispersion_f0=env.dispersion_f0))
+        run(replace(base, chi2_drift=s * env.drift, res_shift=t * env.res_shift))
         for s in (-1, 1)
-        for tilt in ((1, -1) if env.dispersion else (1,))
+        for t in ((1, -1) if env.res_strength and env.res_shift else (0,))
     ]
     # Same decoder (calibrated in the real medium), but the chi2 term removed from the physics.
     null = run(replace(base, chi=(env.chi1, 0.0, env.chi3)))

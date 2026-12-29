@@ -169,9 +169,11 @@ def test_reference_noise_close_to_prediction():
     assert res.predicted_noise_rmse <= res.stats.rmse < 1.5 * res.predicted_noise_rmse
 
 
-# --- dispersive drift ----------------------------------------------------------------------
+# --- resonant (dispersive) chi2 ------------------------------------------------------------
 
-from storagexx.experiments.exp001_multiplication import dispersion_error  # noqa: E402
+from storagexx.experiments.exp001_multiplication import RESONANCE, predicted_error  # noqa: E402
+
+CLEAN = replace(BASE, noise_std=0.0, adc_bits=None)
 
 
 def test_quadratic_response_matches_square_without_dispersion():
@@ -182,31 +184,49 @@ def test_quadratic_response_matches_square_without_dispersion():
     assert np.allclose(quadratic_response(modes, t), field(modes, t) ** 2, atol=1e-12)
 
 
-def test_uniform_drift_via_dispersion_model_matches_chi2_scaling():
+def test_quadratic_response_applies_complex_gain_per_product():
+    from storagexx.physics import Mode, quadratic_response
+
+    t = np.arange(0, 1, 1e-3)
+    out = quadratic_response([Mode(30, 1.0), Mode(42, 1.0)], t, lambda f: 1j if f == 72 else 0)
+    # Only the sum term survives, shifted by +90 degrees: cos(x + pi/2) = -sin(x).
+    assert np.allclose(out, -np.sin(2 * np.pi * 72 * t), atol=1e-12)
+
+
+def test_uniform_drift_in_resonance_model_matches_chi2_scaling():
     a = run(replace(BASE, chi2_drift=0.05))
     b = run(replace(BASE, chi=(0.0, BASE.chi[1] * 1.05, 0.0), calibration_chi=BASE.chi))
     assert a.stats.rmse == pytest.approx(b.stats.rmse, rel=1e-6)
 
 
-def test_reference_residual_matches_dispersion_prediction():
-    # The decoded product is off by chi2(f_data)/chi2(f_ref) - 1 exactly.
-    for d in (0.5, 2.0):
-        cfg = replace(BASE, noise_std=0.0, adc_bits=None, chi2_drift=0.05, dispersion=d,
-                      **REFERENCE)
-        res = run(cfg)
-        rel = res.stats.max_abs / BASE.input_range**2
-        assert rel == pytest.approx(abs(dispersion_error(cfg)), rel=0.15)
+def test_static_resonance_is_calibrated_out():
+    assert run(replace(CLEAN, **RESONANCE)).stats.rmse < 1e-9
+    assert run(replace(CLEAN, **RESONANCE, **REFERENCE)).stats.rmse < 1e-9
 
 
-def test_reference_residual_grows_with_dispersion_and_spacing():
-    bits = [run(replace(BASE, chi2_drift=0.05, dispersion=d, **REFERENCE)).stats.effective_bits
-            for d in (0.25, 1.0, 4.0)]
-    assert bits[0] > bits[1] > bits[2]
-    near = run(replace(BASE, chi2_drift=0.05, dispersion=1.0, ref_f1=5.0, ref_f2=69.0))
-    far = run(replace(BASE, chi2_drift=0.05, dispersion=1.0, ref_f1=40.0, ref_f2=160.0))
-    assert near.stats.effective_bits > far.stats.effective_bits + 4
+def test_reference_still_cancels_uniform_drift_in_resonant_medium():
+    assert run(replace(CLEAN, chi2_drift=0.05, **RESONANCE, **REFERENCE)).stats.rmse < 1e-9
+
+
+@pytest.mark.parametrize("ref", [None, (47.0, 59.0), (5.0, 155.0)])
+def test_resonance_shift_error_matches_prediction(ref):
+    extra = {} if ref is None else {"ref_f1": ref[0], "ref_f2": ref[1]}
+    cfg = replace(CLEAN, res_shift=5.0, **RESONANCE, **extra)
+    rel = run(cfg).stats.max_abs / BASE.input_range**2
+    assert rel == pytest.approx(abs(predicted_error(cfg)), rel=0.15)
+
+
+def test_reference_near_resonance_is_worse_than_none():
+    def bits(**kw):
+        return run(replace(CLEAN, res_shift=5.0, **RESONANCE, **kw)).stats.effective_bits
+
+    near_data = bits(ref_f1=5.0, ref_f2=68.0)  # readout 73 Hz, 1 Hz from data, far from peak
+    plain = bits()
+    near_peak = bits(ref_f1=5.0, ref_f2=155.0)  # readout 160 Hz, on the resonance flank
+    assert near_data > plain + 4
+    assert plain > near_peak + 2
 
 
 def test_calibration_ignores_post_calibration_drift():
-    res = run(replace(BASE, chi2_drift=0.05, dispersion=1.0))
-    assert res.calibration_scale == pytest.approx(run(BASE).calibration_scale)
+    res = run(replace(BASE, chi2_drift=0.05, res_shift=5.0, **RESONANCE))
+    assert res.calibration_scale == pytest.approx(run(replace(BASE, **RESONANCE)).calibration_scale)

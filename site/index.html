@@ -96,7 +96,8 @@
             <label>Parasitic nonlinearity χ3 <input name="chi3" type="number" step="0.01" value="0.05"></label>
             <label>Detector noise σ <input name="noise_std" type="number" step="0.005" value="0.02"></label>
             <label>χ2 drift (fraction) <input name="drift" type="number" step="0.01" value="0.05"></label>
-            <label>Drift tilt across frequency (dispersion) <input name="dispersion" type="number" step="0.25" min="0" value="0"></label>
+            <label>χ2 resonance strength at 200 Hz (0 = flat) <input name="res_strength" type="number" step="0.5" min="0" value="0"></label>
+            <label>Resonance drift (Hz, either way) <input name="res_shift" type="number" step="1" min="0" value="0"></label>
           </fieldset>
           <fieldset>
             <legend>Search priorities</legend>
@@ -156,8 +157,9 @@
   </section>
 
   <section class="dispersion" id="dispersion">
-    <h2>What if drift depends on frequency?</h2>
-    <p class="muted">The reference channel cancels drift only if the material drifts by the same amount at the data and reference frequencies. Real materials are <i>dispersive</i>: their response, and its drift, changes with frequency. Here the drift is tilted across frequency (by an unknown amount up or down), and the search was rerun at each tilt.</p>
+    <h2>What if the material has a resonance?</h2>
+    <p class="muted">The reference channel cancels drift only if the material drifts by the same amount at the data and reference frequencies. Real materials often have a <i>resonance</i>: a frequency where they respond much more strongly. Here the material's mixing is 5× stronger at 200 Hz, fading over about 20 Hz either side. Between calibration and use, the resonance itself can move, for example as the temperature changes. That changes the response most on the steep sides of the peak. The search was rerun for each amount of movement.</p>
+    <div class="card"><div class="chart small" id="res-shape"></div><p class="muted small" id="res-shape-caption"></p></div>
     <figure class="card">
       <figcaption>
         <h3>How much precision survives drift</h3>
@@ -194,7 +196,7 @@
   </section>
 
   <footer class="footer">
-    <p><b>Read this before quoting the results.</b> This is a simulation of an idealised material: it responds instantly, loses no energy, and has no phase matching or manufacturing variation. Dispersion appears only as the simple drift tilt studied above. It shows whether the <i>method</i> holds up and where the hard problems are. It is not experimental evidence.</p>
+    <p><b>Read this before quoting the results.</b> This is a simulation of an idealised material: it responds instantly, loses no energy, and has no phase matching or manufacturing variation. Dispersion appears only as the single resonance studied above. It shows whether the <i>method</i> holds up and where the hard problems are. It is not experimental evidence.</p>
     <p class="muted">storagexx · <a href="https://github.com/Issimonmutunga/storagexx">source on GitHub</a> · <a href="https://github.com/Issimonmutunga/storagexx/blob/main/BLUEPRINT.md">research blueprint</a></p>
   </footer>
 

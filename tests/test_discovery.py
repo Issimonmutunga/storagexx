@@ -150,19 +150,34 @@ def test_drift_weight_selects_worst_case_precision():
     assert fitness(12, 5, 1, 1, Weights(drift=0.0)) == pytest.approx(12)
 
 
-def test_dispersion_penalises_distant_reference():
-    env = Environment(n_trials=12, dispersion=1.0)
-    near = evaluate(Candidate(30, 42, 1.0, 2.0, 14, True, 5, 69, 2.0), env, Weights())
-    far = evaluate(Candidate(30, 42, 1.0, 2.0, 14, True, 40, 160, 2.0), env, Weights())
-    uniform = evaluate(Candidate(30, 42, 1.0, 2.0, 14, True, 40, 160, 2.0), FAST, Weights())
-    assert near.drift_bits > far.drift_bits + 3
-    assert uniform.drift_bits > far.drift_bits + 3
+RES = Environment(n_trials=12, res_strength=4.0, res_shift=5.0)
 
 
-def test_dispersion_leaves_no_drift_free_frequency():
-    # With unknown tilt sign, plain setups do no better than under uniform drift.
-    env = Environment(n_trials=12, dispersion=4.0)
+def test_resonance_penalises_reference_near_peak():
+    near = evaluate(Candidate(30, 42, 1.0, 2.0, 14, True, 5, 68, 2.0), RES, Weights())
+    peak = evaluate(Candidate(30, 42, 1.0, 2.0, 14, True, 5, 155, 2.0), RES, Weights())
+    assert near.drift_bits > peak.drift_bits + 3
+
+
+def test_resonance_drift_never_beats_flat_medium():
+    # Shifting the resonance only adds drift on top of the uniform chi2 drift.
     for f1, f2 in [(30, 42), (60, 140), (5, 10)]:
-        plain = evaluate(Candidate(f1, f2, 1.0, 2.0, 14), env, Weights())
-        uniform = evaluate(Candidate(f1, f2, 1.0, 2.0, 14), FAST, Weights())
-        assert plain.drift_bits <= uniform.drift_bits + 1e-6
+        plain = evaluate(Candidate(f1, f2, 1.0, 2.0, 14), RES, Weights())
+        flat = evaluate(Candidate(f1, f2, 1.0, 2.0, 14), FAST, Weights())
+        assert plain.drift_bits <= flat.drift_bits + 0.05
+
+
+def test_environment_from_old_dict_ignores_retired_keys():
+    env = Environment.from_dict({"chi2": 0.3, "dispersion": 1.0, "dispersion_f0": 100.0})
+    assert env.chi2 == 0.3 and env.res_strength == 0.0
+
+
+def test_repair_never_gives_reference_the_data_readout():
+    rng = np.random.default_rng(11)
+    for _ in range(3000):
+        f1, f2 = (int(x) for x in rng.integers(5, 161, 2))
+        fr1 = int(rng.integers(5, 161))
+        dur = float(rng.choice([0.5, 1.0, 2.0, 4.0]))
+        c = repair(Candidate(f1, f2, dur, 1.0, 12, True, fr1, f1 + f2 - fr1, 1.0))
+        assert c.fr1 + c.fr2 != c.f1 + c.f2
+        assert len({c.f1, c.f2, c.fr1, c.fr2}) == 4

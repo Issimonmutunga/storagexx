@@ -422,57 +422,91 @@ $("env-form").addEventListener("submit", (ev) => {
   ev.preventDefault();
   const fd = new FormData(ev.target), n = (k) => Number(fd.get(k));
   resetLive(
-    { chi1: n("chi1"), chi2: n("chi2"), chi3: n("chi3"), noise_std: n("noise_std"), drift: n("drift"), dispersion: n("dispersion") },
+    { chi1: n("chi1"), chi2: n("chi2"), chi3: n("chi3"), noise_std: n("noise_std"), drift: n("drift"), res_strength: n("res_strength"), res_shift: n("res_shift") },
     { latency: n("latency"), energy: n("energy"), drift: n("w_drift") },
   );
 });
-// ---------- dispersion study (static) ---------------------------------------------------------
+// ---------- resonance study (static) ----------------------------------------------------------
 
 const DRIFT_PASS = 6;
 
-function spacingText(L) {
-  const sp = [...new Set(L.filter((l) => l.best_ref).map((l) => l.best_ref.spacing_hz))];
-  const where = sp.length === 1 ? `just <b>${sp[0]} Hz</b> from the data readout at every tilt` : `${sp.map((x) => `${x} Hz`).join(" / ")} from the data readout`;
-  return `How it copes: the search puts the reference readout ${where}. The closer the two readouts, the more alike their drift. The listening window sets the limit: two readouts must differ by at least one cycle per window to be told apart.`;
+function renderResonanceShape(study) {
+  const c = $("res-shape"), L = study.levels;
+  const R = study.res_strength, f0 = study.res_freq, w = study.res_linewidth;
+  const lastRef = [...L].reverse().find((l) => l.best_ref);
+  const shift = lastRef ? lastRef.shift : 0;
+  const gain = (f, sh = 0) => 1 + R / (1 + ((f - f0 - sh) / w) ** 2);
+  const f = frame(c, "Frequency of the mixed wave, Hz", "Mixing strength");
+  const xMax = 320, yT = niceTicks(0, 1 + R, 3), yMax = yT[yT.length - 1];
+  const xs = (x) => f.m.left + (x / xMax) * f.iw, ys = (y) => f.m.top + f.ih - (y / yMax) * f.ih;
+  axes(f, xs, ys, [0, 80, 160, 240, 320], yT, (v) => fmt(v, 0), (v) => `${fmt(v, 0)}×`);
+  const curve = (sh) => Array.from({ length: 321 }, (_, x) => `${x ? "L" : "M"}${xs(x).toFixed(1)},${ys(gain(x, sh)).toFixed(1)}`).join("");
+  el("path", { d: curve(0), fill: "none", stroke: "var(--text-secondary)", "stroke-width": 2 }, f.svg);
+  if (shift) el("path", { d: curve(shift), fill: "none", stroke: "var(--text-secondary)", "stroke-width": 2, "stroke-dasharray": "4 4" }, f.svg);
+  el("text", { x: f.m.left + f.iw, y: f.m.top + 10, "text-anchor": "end", class: "label" }, f.svg).textContent = shift ? `At calibration (solid), moved ${shift} Hz (dashed)` : "At calibration";
+  if (lastRef) {
+    const marks = [{ x: lastRef.best_ref.data_hz, name: "data", color: "var(--series-1)" }, { x: lastRef.best_ref.ref_hz, name: "reference", color: "var(--series-1)" }];
+    marks.forEach((m, i) => {
+      el("line", { x1: xs(m.x), x2: xs(m.x), y1: f.m.top, y2: f.m.top + f.ih, stroke: m.color, "stroke-width": 2, "stroke-dasharray": i ? "2 3" : null }, f.svg);
+      el("text", { x: xs(m.x) + (i ? 6 : -6), y: f.m.top + 12 + i * 14, "text-anchor": i ? "start" : "end", class: "label" }, f.svg).textContent = `${m.name} ${m.x} Hz`;
+    });
+    $("res-shape-caption").textContent = `Grey: how strongly the material mixes waves at each frequency. Blue lines: where the most drift-robust setup at the largest movement (${shift} Hz) reads out its answer and its reference.`;
+  }
+}
+
+function copeText(study, readouts) {
+  const near = (l) => Math.abs(l.best_ref.data_hz - study.res_freq) <= 2 * study.res_linewidth;
+  const still = readouts.find((l) => l.shift === 0);
+  const moving = readouts.filter((l) => l.shift > 0);
+  const away = moving.filter((l) => !near(l));
+  const parts = [];
+  if (still && near(still)) parts.push(`when the resonance holds still, the search reads out right on the peak (${still.best_ref.data_hz} Hz) to use its extra strength, reaching <b>${fmt(still.ref_drift_bits, 1)} bits</b>`);
+  if (moving.length) parts.push(`once the peak can move, even by ${fmt(moving[0].shift, 0)} Hz, it ${away.length === moving.length ? "moves both readouts off the peak" : `moves both readouts off the peak in ${away.length} of ${moving.length} cases`} (${moving.map((l) => `${l.best_ref.data_hz} Hz`).join(", ")}), where a moving peak changes little, and keeps the reference within ${Math.max(...moving.map((l) => l.best_ref.spacing_hz))} Hz of the data readout`);
+  return parts.join("; ");
 }
 
 function renderDispersion() {
   const study = state.dispersion, c = $("disp-chart");
   if (!study?.levels?.length) { $("dispersion").hidden = true; return; }
+  renderResonanceShape(study);
   const L = study.levels;
   $("disp-legend").innerHTML = `<span><i class="dot" style="background:var(--series-1)"></i>With reference channel</span><span><i class="dot" style="background:var(--series-2)"></i>Calibration only</span><span><i style="background:var(--axis)"></i>Pass mark (${DRIFT_PASS} bits)</span>`;
-  const f = frame(c, "Drift tilt across frequency (dispersion)", "Precision under drift, bits");
-  const series = [{ key: "ref_drift_bits", color: "var(--series-1)", name: "With reference" }, { key: "plain_drift_bits", color: "var(--series-2)", name: "Calibration only" }];
-  const xMax = Math.max(...L.map((l) => l.dispersion));
+  const f = frame(c, "How far the resonance moves after calibration, Hz", "Precision under drift, bits");
+  const series = [{ key: "ref_drift_bits", color: "var(--series-1)", name: "Reference" }, { key: "plain_drift_bits", color: "var(--series-2)", name: "Calibration" }];
+  const xMax = Math.max(...L.map((l) => l.shift));
   const vals = L.flatMap((l) => [l.ref_drift_bits, l.plain_drift_bits]).filter((v) => v != null).concat([0, DRIFT_PASS]);
   const yT = niceTicks(0, Math.max(...vals)), yMax = yT[yT.length - 1];
-  // Square-root x axis: the low-dispersion end is where the reference changes fastest.
+  // Square-root x axis: small movements matter most.
   const xs = (x) => f.m.left + Math.sqrt(x / xMax) * f.iw;
   const ys = (y) => f.m.top + f.ih - (y / yMax) * f.ih;
-  axes(f, xs, ys, L.map((l) => l.dispersion), yT, (v) => fmt(v, v % 1 ? 2 : 0), (v) => fmt(v, 0));
+  axes(f, xs, ys, L.map((l) => l.shift), yT, (v) => fmt(v, 0), (v) => fmt(v, 0));
   el("line", { x1: f.m.left, x2: f.m.left + f.iw, y1: ys(DRIFT_PASS), y2: ys(DRIFT_PASS), stroke: "var(--axis)", "stroke-dasharray": "4 4" }, f.svg);
   el("text", { x: f.m.left + f.iw + 6, y: ys(DRIFT_PASS) + 4, class: "axis-title" }, f.svg).textContent = "Pass mark";
+  const lastY = {};
   for (const s of series) {
     const pts = L.filter((l) => l[s.key] != null);
-    el("path", { d: pts.map((l, i) => `${i ? "L" : "M"}${xs(l.dispersion).toFixed(1)},${ys(l[s.key]).toFixed(1)}`).join(""), fill: "none", stroke: s.color, "stroke-width": 2, "stroke-linejoin": "round" }, f.svg);
-    for (const l of pts) el("circle", { cx: xs(l.dispersion), cy: ys(l[s.key]), r: 4.5, fill: s.color, stroke: "var(--surface-1)", "stroke-width": 2 }, f.svg);
-    const last = pts[pts.length - 1];
-    if (last) el("text", { x: f.m.left + f.iw + 6, y: ys(last[s.key]) + (s.key === "ref_drift_bits" ? -4 : 12), class: "label" }, f.svg).textContent = s.name.split(" ")[0] === "With" ? "Reference" : "Calibration";
+    el("path", { d: pts.map((l, i) => `${i ? "L" : "M"}${xs(l.shift).toFixed(1)},${ys(l[s.key]).toFixed(1)}`).join(""), fill: "none", stroke: s.color, "stroke-width": 2, "stroke-linejoin": "round" }, f.svg);
+    for (const l of pts) el("circle", { cx: xs(l.shift), cy: ys(l[s.key]), r: 4.5, fill: s.color, stroke: "var(--surface-1)", "stroke-width": 2 }, f.svg);
+    if (pts.length) lastY[s.key] = ys(pts[pts.length - 1][s.key]);
   }
-  const tip = (l) => `<b>Dispersion ${fmt(l.dispersion, 2)}</b>${row("With reference", `${fmt(l.ref_drift_bits, 2)} bits`)}${row("Calibration only", `${fmt(l.plain_drift_bits, 2)} bits`)}${l.best_ref ? row("Reference readout offset", `${l.best_ref.spacing_hz} Hz`) : ""}${row("Top setups using a reference", `${Math.round((l.ref_share_top50 ?? 0) * 100)}%`)}${row("Setups tested", fmtInt(l.evaluations))}`;
+  let yr = lastY.ref_drift_bits, yp = lastY.plain_drift_bits;
+  if (yr != null && yp != null && Math.abs(yr - yp) < 14) { const mid = (yr + yp) / 2; yr = mid - 7; yp = mid + 7; }
+  if (yr != null) el("text", { x: f.m.left + f.iw + 6, y: yr + 4, class: "label" }, f.svg).textContent = "Reference";
+  if (yp != null) el("text", { x: f.m.left + f.iw + 6, y: yp + 4, class: "label" }, f.svg).textContent = "Calibration";
+  const tip = (l) => `<b>Resonance moves ${fmt(l.shift, 0)} Hz</b>${row("With reference", `${fmt(l.ref_drift_bits, 2)} bits`)}${row("Calibration only", `${fmt(l.plain_drift_bits, 2)} bits`)}${l.best_ref ? row("Readouts (data / reference)", `${l.best_ref.data_hz} / ${l.best_ref.ref_hz} Hz`) : ""}${row("Top setups using a reference", `${Math.round((l.ref_share_top50 ?? 0) * 100)}%`)}${row("Setups tested", fmtInt(l.evaluations))}`;
   L.forEach((l, i) => {
-    const x0 = i ? (xs(L[i - 1].dispersion) + xs(l.dispersion)) / 2 : f.m.left;
-    const x1 = i < L.length - 1 ? (xs(l.dispersion) + xs(L[i + 1].dispersion)) / 2 : f.m.left + f.iw;
+    const x0 = i ? (xs(L[i - 1].shift) + xs(l.shift)) / 2 : f.m.left;
+    const x1 = i < L.length - 1 ? (xs(l.shift) + xs(L[i + 1].shift)) / 2 : f.m.left + f.iw;
     const hit = el("rect", { x: x0, y: f.m.top, width: Math.max(1, x1 - x0), height: f.ih, fill: "transparent" }, f.svg);
     hit.addEventListener("mousemove", (ev) => showTip(tip(l), ev.clientX, ev.clientY));
     hit.addEventListener("mouseleave", hideTip);
   });
-  const passes = L.filter((l) => (l.ref_drift_bits ?? 0) >= DRIFT_PASS);
-  const lastPass = passes.length ? passes[passes.length - 1].dispersion : null;
   const firstFail = L.find((l) => (l.ref_drift_bits ?? 0) < DRIFT_PASS);
-  $("disp-finding").innerHTML = `Without a reference channel, precision under drift stays near <b>${fmt(Math.max(...L.map((l) => l.plain_drift_bits ?? 0)), 1)} bits</b> whatever the tilt. With one, it ${firstFail ? (lastPass == null ? "never reaches the pass mark" : `passes up to a tilt of <b>${fmt(lastPass, 2)}</b>, then falls to <b>${fmt(firstFail.ref_drift_bits, 1)} bits</b> at ${fmt(firstFail.dispersion, 2)}`) : `passes at every tilt tested, still <b>${fmt(L[L.length - 1].ref_drift_bits, 1)} bits</b> at the steepest (${fmt(L[L.length - 1].dispersion, 0)})`}. ${spacingText(L)} A reference held 34 Hz away does far worse: 6.5 bits at tilt 1 and 4.5 at tilt 4 (Experiment 001).`;
-  $("disp-caption").textContent = `Best precision under ±${Math.round(study.drift * 100)}% drift found by the search (${fmtInt(study.generations)} rounds per tilt). Tilt 1 means the drift changes by its own size for every ${study.dispersion_f0} Hz of frequency.`;
-  $("disp-table").innerHTML = `<table class="data"><thead><tr><th class="num">Dispersion</th><th class="num">With reference, bits</th><th class="num">Calibration only, bits</th><th class="num">Reference offset, Hz</th><th class="num">Top setups with reference</th></tr></thead><tbody>${L.map((l) => `<tr><td class="num">${fmt(l.dispersion, 2)}</td><td class="num">${fmt(l.ref_drift_bits, 2)}</td><td class="num">${fmt(l.plain_drift_bits, 2)}</td><td class="num">${l.best_ref ? l.best_ref.spacing_hz : "—"}</td><td class="num">${Math.round((l.ref_share_top50 ?? 0) * 100)}%</td></tr>`).join("")}</tbody></table>`;
+  const last = L[L.length - 1];
+  const readouts = L.filter((l) => l.best_ref);
+  $("disp-finding").innerHTML = `Without a reference channel, precision under drift stays near <b>${fmt(Math.max(...L.map((l) => l.plain_drift_bits ?? 0)), 1)} bits</b>. With one, it ${firstFail ? `falls below the pass mark once the resonance moves ${fmt(firstFail.shift, 0)} Hz (<b>${fmt(firstFail.ref_drift_bits, 1)} bits</b>)` : `passes at every movement tested, still <b>${fmt(last.ref_drift_bits, 1)} bits</b> at ${fmt(last.shift, 0)} Hz`}. How it copes: ${copeText(study, readouts)}. A reference placed on the side of the peak does worse than no reference at all, because it drifts more than the data does (Experiment 001).`;
+  $("disp-caption").textContent = `Best precision under drift found by the search (${fmtInt(study.generations)} rounds per setting). Chi2 also drifts ±${Math.round(study.drift * 100)}% overall at every setting.`;
+  $("disp-table").innerHTML = `<table class="data"><thead><tr><th class="num">Resonance moves, Hz</th><th class="num">With reference, bits</th><th class="num">Calibration only, bits</th><th class="num">Data / reference readout, Hz</th><th class="num">Top setups with reference</th></tr></thead><tbody>${L.map((l) => `<tr><td class="num">${fmt(l.shift, 0)}</td><td class="num">${fmt(l.ref_drift_bits, 2)}</td><td class="num">${fmt(l.plain_drift_bits, 2)}</td><td class="num">${l.best_ref ? `${l.best_ref.data_hz} / ${l.best_ref.ref_hz}` : "—"}</td><td class="num">${Math.round((l.ref_share_top50 ?? 0) * 100)}%</td></tr>`).join("")}</tbody></table>`;
 }
 
 let resizeTimer;
@@ -495,7 +529,7 @@ addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setT
   engineUI();
   render();
   try {
-    state.dispersion = await (await fetch("data/dispersion.json")).json();
+    state.dispersion = await (await fetch("data/resonance.json")).json();
   } catch (err) {
     console.error(err);
   }

@@ -279,7 +279,7 @@ $("new-run").addEventListener("submit", async (ev) => {
   const fd = new FormData(ev.target);
   const num = (k) => Number(fd.get(k));
   const body = {
-    environment: { chi1: num("chi1"), chi2: num("chi2"), chi3: num("chi3"), noise_std: num("noise_std"), drift: num("drift"), dispersion: num("dispersion") },
+    environment: { chi1: num("chi1"), chi2: num("chi2"), chi3: num("chi3"), noise_std: num("noise_std"), drift: num("drift"), res_strength: num("res_strength"), res_shift: num("res_shift") },
     weights: { latency: num("w_latency"), energy: num("w_energy"), drift: num("w_drift") },
     note: String(fd.get("note") || ""),
   };

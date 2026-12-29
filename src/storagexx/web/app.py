@@ -47,7 +47,7 @@ class Trainer:
             self._load(run)
 
     def _load(self, run: dict[str, Any]) -> None:
-        env = Environment(**run["environment"])
+        env = Environment.from_dict(run["environment"])
         weights = Weights(**run["weights"])
         search = EvolutionarySearch(env, weights, seed=run["id"])
         evals = self.store.evaluation_objects(run["id"])

@@ -71,17 +71,28 @@ class Exp001Config:
     ref_f1: float | None = None
     ref_f2: float | None = None
     ref_amp: float = 1.0
-    # Drift of chi2 *after* calibration, possibly frequency dependent (dispersive):
-    #   chi2(f) = chi2 * (1 + chi2_drift * (1 + dispersion * (f - dispersion_f0) / dispersion_f0))
-    # dispersion = 0 is a uniform drift; 1 doubles the drift at 2*f0 and removes it at 0 Hz.
+    # Resonant (dispersive) chi2: a flat background plus a Lorentzian peak,
+    #   chi2(f) = chi2 * (1 + res_strength * L(f)),  L(f) = 1 / (1 - i (f - res_freq) / res_linewidth)
+    # evaluated at each mixing product's output frequency (L is the complex response of a
+    # driven, damped mode: peak 1 at res_freq, half-width res_linewidth).
+    res_freq: float = 200.0
+    res_linewidth: float = 20.0
+    res_strength: float = 0.0
+    # Drift *after* calibration: the whole chi2 scales by (1 + chi2_drift) and the resonance
+    # moves by res_shift hertz (e.g. thermally). The shift changes chi2 most near resonance.
     chi2_drift: float = 0.0
-    dispersion: float = 0.0
-    dispersion_f0: float = 100.0
+    res_shift: float = 0.0
 
-    def chi2_gain(self, f: float) -> float:
-        """Relative chi2 strength at output frequency ``f`` under the configured drift."""
-        slope = self.dispersion * (f - self.dispersion_f0) / self.dispersion_f0
-        return 1.0 + self.chi2_drift * (1.0 + slope)
+    @property
+    def resonant(self) -> bool:
+        return self.res_strength != 0.0
+
+    def chi2_gain(self, f: float, drifted: bool = True) -> complex:
+        """Complex chi2 response at output frequency ``f``, relative to the background chi2."""
+        f0 = self.res_freq + (self.res_shift if drifted else 0.0)
+        lorentz = 1.0 / (1.0 - 1j * (f - f0) / self.res_linewidth)
+        g = 1.0 + self.res_strength * lorentz
+        return g * (1.0 + self.chi2_drift) if drifted else g
 
     @property
     def n_samples(self) -> int:
@@ -127,9 +138,7 @@ def adc_full_scale(cfg: Exp001Config) -> float:
         e_max += 2.0 * abs(cfg.ref_amp)
     chi = list(cfg.chi)
     if len(chi) > 1:
-        # chi2 products span 0 Hz to twice the highest carrier; gain is linear in f.
-        f_top = 2 * max(cfg.encoding.carriers)
-        worst = max(abs(cfg.chi2_gain(0.0)), abs(cfg.chi2_gain(f_top)), 1.0)
+        worst = (1.0 + abs(cfg.chi2_drift)) * (1.0 + abs(cfg.res_strength))
         chi[1] = chi[1] * worst
     p_max = sum(abs(c) * e_max ** (k + 1) for k, c in enumerate(chi))
     return p_max + 4.0 * cfg.noise_std
@@ -148,16 +157,17 @@ def measure(
     """Physical part of the pipeline: encode -> medium -> detector (-> ADC).
 
     ``ideal`` skips noise and digitisation (used for calibration). ``drifted=False`` measures
-    the medium as it was at calibration time, ignoring ``cfg.chi2_drift``.
+    the medium as it was at calibration time, ignoring ``chi2_drift`` and ``res_shift``.
     """
     t = _time(cfg)
     modes = cfg.encoding.encode(a, b)
     e = superpose(modes, t)
     chi = cfg.chi if chi is None else chi
-    if drifted and cfg.chi2_drift and len(chi) > 1 and chi[1]:
-        # Dispersive chi2: each mixing product gets the drift at its own frequency.
+    drifting = drifted and (cfg.chi2_drift or (cfg.resonant and cfg.res_shift))
+    if len(chi) > 1 and chi[1] and (cfg.resonant or drifting):
+        # Dispersive chi2: each mixing product sees chi2 at its own output frequency.
         p = polarisation(e, (chi[0], 0.0, *chi[2:]))
-        p = p + chi[1] * quadratic_response(modes, t, cfg.chi2_gain)
+        p = p + chi[1] * quadratic_response(modes, t, lambda f: cfg.chi2_gain(f, drifted))
     else:
         p = polarisation(e, chi)
     if ideal:
@@ -178,11 +188,18 @@ def make_decoder(
     """
     enc = cfg.encoding
     if cfg.has_reference:
-        return RatiometricDecoder(
+        rdec = RatiometricDecoder(
             data=LockInDecoder(enc.sum_frequency, cfg.dt, cfg.n_samples),
             ref=LockInDecoder(enc.ref_sum_frequency, cfg.dt, cfg.n_samples),
             ref_product=cfg.ref_amp**2,
         )
+        if cfg.resonant:
+            # chi2 differs at the data and reference frequencies even before drift: calibrate
+            # that fixed ratio once with a known pair, then let the reference track drift.
+            r = cfg.input_range
+            got = rdec.decode(measure(r, r, cfg, rng, ideal=True, drifted=False))
+            rdec.ref_product = rdec.ref_product * (r * r / got) if got else 0.0
+        return rdec
     dec = LockInDecoder(enc.sum_frequency, cfg.dt, cfg.n_samples)
     r = cfg.input_range
     cal_chi = cfg.calibration_chi if cfg.calibration_chi is not None else cfg.chi
@@ -234,21 +251,29 @@ def _effective_gain(
 # --- sweeps -------------------------------------------------------------------------------
 
 REFERENCE = {"ref_f1": 47.0, "ref_f2": 59.0, "ref_amp": 1.0}  # collision-free with 30/42 Hz
-DISPERSIONS = [0.0, 0.25, 0.5, 1.0, 2.0, 4.0]
-# Reference pairs (collision-free with 30/42 Hz) whose readout sits 2 to 128 Hz above 72 Hz.
-REFERENCE_SPACINGS = [(5.0, 69.0), (5.0, 75.0), (5.0, 83.0), (47.0, 59.0), (5.0, 131.0), (40.0, 160.0)]
+# Resonant medium used by the sweeps: background chi2 plus a peak 4x stronger at 200 Hz,
+# 20 Hz half-width. Data carriers 30/42 Hz read out at 72 Hz, far below the peak.
+RESONANCE = {"res_freq": 200.0, "res_linewidth": 20.0, "res_strength": 4.0}
+RES_SHIFTS = [0.0, 1.0, 2.0, 5.0, 10.0, 20.0]  # Hz, i.e. 0 to 1 linewidth
+# Collision-free reference pairs for 30/42 Hz whose readout runs from 1 Hz off the data readout
+# up to the resonance peak.
+REFERENCE_POSITIONS = [(5.0, 68.0), (47.0, 59.0), (5.0, 131.0), (5.0, 155.0), (20.0, 160.0), (40.0, 160.0)]
 
 
-def dispersion_error(cfg: Exp001Config) -> float:
-    """Predicted relative gain error of the ratiometric readout under dispersive drift.
+def predicted_error(cfg: Exp001Config) -> float:
+    """Predicted relative gain error of the decoded product after drift.
 
-    ``chi2(f_data) / chi2(f_ref) - 1``; the decoded product is off by this fraction. Without a
-    reference it is just the drift at the data frequency.
+    Ratio of the in-phase chi2 change at the data readout to that at the reference readout,
+    minus 1 (without a reference: the change at the data readout alone, minus 1).
     """
-    g_data = cfg.chi2_gain(cfg.encoding.sum_frequency)
+    def change(f: float) -> float:
+        # The lock-in reads the in-phase (real) part of the response.
+        return cfg.chi2_gain(f, True).real / cfg.chi2_gain(f, False).real
+
+    c_data = change(cfg.encoding.sum_frequency)
     if not cfg.has_reference:
-        return g_data - 1.0
-    return g_data / cfg.chi2_gain(cfg.encoding.ref_sum_frequency) - 1.0
+        return c_data - 1.0
+    return c_data / change(cfg.encoding.ref_sum_frequency) - 1.0
 
 
 def sweep(base: Exp001Config, name: str, values: list[Any], **fixed: Any) -> list[Exp001Result]:
@@ -275,12 +300,13 @@ def run_all(base: Exp001Config) -> dict[str, list[Exp001Result]]:
                         calibration_chi=nominal, **REFERENCE))
             for d in drift
         ],
-        "dispersive_drift_with_reference": sweep(
-            base, "dispersion", DISPERSIONS, chi2_drift=0.05, **REFERENCE
+        "resonance_shift_no_reference": sweep(base, "res_shift", RES_SHIFTS, **RESONANCE),
+        "resonance_shift_with_reference": sweep(
+            base, "res_shift", RES_SHIFTS, **RESONANCE, **REFERENCE
         ),
-        "reference_spacing_under_dispersion": [
-            run(replace(base, chi2_drift=0.05, dispersion=1.0, ref_f1=r1, ref_f2=r2))
-            for r1, r2 in REFERENCE_SPACINGS
+        "reference_position_near_resonance": [
+            run(replace(base, res_shift=5.0, ref_f1=r1, ref_f2=r2, **RESONANCE))
+            for r1, r2 in REFERENCE_POSITIONS
         ],
         "chi3_contamination": sweep(
             base, "chi", [(0.0, 1.0, c) for c in (0.0, 0.1, 0.5, 1.0)]
@@ -305,13 +331,17 @@ _SWEEP_PARAM = {
         "chi2 / chi2_cal (reference at 47+59 Hz)",
         lambda r: f"{r.config.chi[1] / r.config.calibration_chi[1]:.2f}",
     ),
-    "dispersive_drift_with_reference": (
-        "dispersion (+5% drift, ref 47+59 Hz)",
-        lambda r: f"{r.config.dispersion:g}",
+    "resonance_shift_no_reference": (
+        "resonance shift, Hz (peak 200 Hz, half-width 20 Hz; data at 72 Hz)",
+        lambda r: f"{r.config.res_shift:g}",
     ),
-    "reference_spacing_under_dispersion": (
-        "ref readout - data readout, Hz (dispersion 1)",
-        lambda r: f"{r.config.encoding.ref_sum_frequency - r.config.encoding.sum_frequency:+g}",
+    "resonance_shift_with_reference": (
+        "resonance shift, Hz (reference at 47+59 = 106 Hz)",
+        lambda r: f"{r.config.res_shift:g}",
+    ),
+    "reference_position_near_resonance": (
+        "reference readout, Hz (resonance shift 5 Hz)",
+        lambda r: f"{r.config.encoding.ref_sum_frequency:g}",
     ),
     "chi3_contamination": ("chi3", lambda r: f"{r.config.chi[2]:g}"),
     "carrier_collision_control": (
