@@ -66,11 +66,14 @@ async function init(wheelUrl) {
   post("Downloading Python runtime", 5);
   py = await loadPyodide({ indexURL: PYODIDE });
   post("Loading NumPy and SciPy", 35);
-  await py.loadPackage(["numpy", "scipy", "micropip", "sqlite3"]);
-  post("Installing storagexx", 80);
-  const micropip = py.pyimport("micropip");
-  await micropip.install.callKwargs(wheelUrl, { deps: false });
-  micropip.destroy();
+  await py.loadPackage(["numpy", "scipy", "sqlite3"]);
+  post("Installing storagexx", 85);
+  // storagexx is pure Python: unpack the wheel straight into site-packages (micropip with
+  // deps=False is unreliable in some Pyodide releases).
+  const resp = await fetch(wheelUrl);
+  if (!resp.ok) throw new Error(`could not download ${wheelUrl}: ${resp.status}`);
+  py.unpackArchive(await resp.arrayBuffer(), "wheel");
+  py.runPython("import importlib; importlib.invalidate_caches()");
   py.runPython(BRIDGE);
   post("Ready", 100);
   self.postMessage({ type: "ready", version: py.runPython("import storagexx; storagexx.__version__") });
