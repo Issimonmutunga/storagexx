@@ -6,9 +6,10 @@ dynamics, rather than through explicitly sequenced digital instructions.
 
 The full research programme, experiments and roadmap are in [BLUEPRINT.md](BLUEPRINT.md).
 
-> Status: early scaffolding (Month 2 of the roadmap — simulation foundation). Nothing here
-> demonstrates computation yet. We keep mathematical possibility, numerical simulation and
-> experimentally demonstrated physics clearly separate.
+> Status: Month 2–3 of the roadmap. Experiment 001 (simulated χ⁽²⁾ multiplication) runs end
+> to end; see [results](#experiment-001-emergent-multiplication). Everything here is numerical
+> simulation of an idealised medium, not demonstrated physics. We keep mathematical
+> possibility, numerical simulation and experimentally demonstrated physics clearly separate.
 
 ## Layout
 
@@ -19,7 +20,13 @@ src/storagexx/
     material.py       #   linear and nonlinear polarisation (chi1, chi2, chi3, ...)
     oscillators.py    #   coupled, damped, nonlinear resonant-mode networks
     spectrum.py       #   amplitude / phase spectra and peak finding
+    measurement.py    #   detector noise and finite-precision ADC
   interpretation/     # Can the resulting behaviour perform a useful computation?
+    encoding.py       #   numbers -> field configurations
+    decoding.py       #   linear lock-in readout + calibration
+    verification.py   #   error statistics, decoder linearity check
+  experiments/
+    exp001_multiplication.py
 tests/
 ```
 
@@ -67,11 +74,58 @@ print(peak_frequencies(amplitude_spectrum(p, dt), max_peaks=4))
 Note that generating a sum frequency is not the same as multiplying two encoded numbers:
 encoding, interaction and readout must jointly implement that mapping.
 
+## Experiment 001: emergent multiplication
+
+```powershell
+python -m storagexx.experiments.exp001_multiplication --trials 300
+```
+
+This prints a full report and saves a JSON record (config, seed, all results) to `runs/`.
+
+**Pipeline.** `a`, `b` ∈ [-1, 1] become the amplitudes of carriers at 30 and 42 Hz. The field
+drives a medium with `P = χ1·E + χ2·E² + χ3·E³`. Noise and an ADC are applied to `P(t)`. A
+*linear* lock-in readout at the sum frequency, 72 Hz, plus one calibration constant gives the
+result, which is compared with digital `a·b` over random inputs.
+
+**Why the multiplication is in the medium, not the software.** The encoder is linear in each
+input, and the decoder is a linear functional (checked by test). Neither can form `a·b`. The
+`χ2·E²` term's cross product `2ab·cos(ω1t)·cos(ω2t)` is the only source of a 72 Hz component.
+The **null control** confirms it: with a linear medium (`χ2 = 0`), the same encoder and
+decoder output nothing, and the error equals the product itself.
+
+**Results** (300 random pairs, seed 0, 1 s window, 1000 samples):
+
+| Condition | RMSE | Effective bits |
+|---|---|---|
+| χ2 medium, no noise | 2×10⁻¹⁶ | float64 limit |
+| **Null control: linear medium** | **0.32** (≈ RMS of `a·b`, i.e. no product) | — |
+| Detector noise σ = 0.01 / 0.1 / 0.3 | 4.7×10⁻⁴ / 4.7×10⁻³ / 1.4×10⁻² | 10.3 / 7.0 / 5.4 |
+| ADC 6 / 8 / 12 bits (σ = 10⁻³) | 8.8×10⁻³ / 1.3×10⁻³ / 5.3×10⁻⁵ | 6.0 / 8.8 / 13.4 |
+| Window 0.25 s → 4 s (σ = 0.1) | 8.9×10⁻³ → 2.2×10⁻³ | 6.0 → 8.0 |
+| χ2 drift ±5% / ±20% after calibration | 1.6×10⁻² / 6.4×10⁻² | 5.2 / 3.2 |
+| χ3 up to 1.0, carriers 30/42 Hz | 3×10⁻¹⁶ | unaffected |
+| χ3 = 0.1 / 0.5, carriers 30/60 Hz (3·f1 = f1+f2) | 3.9×10⁻² / 0.14 | 3.9 / 2.0 |
+
+**What this shows:**
+
+- Noise error matches the lock-in prediction `σ·√(2/N)/χ2` to within a few percent. Precision
+  grows as √(window length): each extra bit costs about 4× the latency.
+- Uncorrected gain drift in χ2 is the main source of error. A 5% drift limits the result to
+  about 5 bits, so a real device needs continuous recalibration or a reference channel.
+- Choosing the encoding is part of the computation. Carriers whose mixing products collide
+  with `f1 + f2` corrupt the result. `AmplitudeEncoding.collisions()` checks for this.
+
+**What this does not show.** The medium is idealised: an instantaneous, lossless point medium
+with no dispersion or phase matching. There is no advantage over digital hardware either: the
+decoder spends about 1000 multiply-accumulates to read out one product. This experiment
+validates the method (encode → physics → linear readout → independent verification, with
+controls), not an efficient multiplier.
+
 ## Roadmap
 
 See [BLUEPRINT.md §11](BLUEPRINT.md#11-roadmap-first-six-months). Next up:
 
+- Run Experiment 001 through the coupled-mode network (resonant, dispersive medium)
+- Compare other encodings: phase, frequency/log, spatial modes (Experiment 01)
 - Meep-based 2D FDTD field engine alongside the coupled-mode model
-- Encoding / decoding / verification modules in `interpretation`
-- Experiment 001 harness with noise and precision sweeps
-- Reproducible experiment records (config, seed, results)
+- CI running tests and lint on every push

@@ -1,0 +1,280 @@
+"""storagexx Experiment 001 — emergent multiplication through electromagnetic interaction.
+
+Question: can a nonlinear electromagnetic interaction encode, transform and recover the product
+of two numbers, with the multiplication done by the medium rather than by the software around
+it?
+
+Pipeline (BLUEPRINT.md section 9):
+
+1. **Encode** — ``a``, ``b`` become the amplitudes of carriers at ``f1``, ``f2``
+   (:class:`~storagexx.interpretation.AmplitudeEncoding`, linear in each input).
+2. **Interact** — the field drives a medium with ``P = chi1 E + chi2 E^2 + chi3 E^3``. The
+   ``chi2`` cross term contains ``chi2 * a * b * cos(2*pi*(f1+f2)*t)``.
+3. **Measure** — detector noise and a finite-precision ADC are applied to ``P(t)``.
+4. **Decode** — a *linear* lock-in readout at ``f1 + f2``, scaled by one calibration constant
+   (:class:`~storagexx.interpretation.LockInDecoder`).
+5. **Verify** — compare with digital ``a * b`` over random inputs.
+
+Controls that guard against fooling ourselves:
+
+* **Linear-medium null control** (``chi2 = 0``): the same encoder and decoder must *fail*. If
+  they still produced ``a * b``, the software would be doing the multiplication.
+* **Decoder linearity check**: the decoder is tested to be a linear functional, which cannot
+  create a product of additively combined inputs.
+* **Carrier-collision control**: carriers chosen so a ``chi3`` product lands on ``f1 + f2``,
+  showing why encoding design matters.
+
+Run: ``python -m storagexx.experiments.exp001_multiplication [--trials N] [--seed S]``
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+from dataclasses import asdict, dataclass, field, replace
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from storagexx.interpretation import (
+    AmplitudeEncoding,
+    ErrorStats,
+    LockInDecoder,
+    error_stats,
+    is_linear,
+)
+from storagexx.physics import add_noise, polarisation, quantise
+from storagexx.physics import field as superpose
+
+
+@dataclass(frozen=True)
+class Exp001Config:
+    """One configuration of Experiment 001. All quantities are in natural units."""
+
+    f1: float = 30.0
+    f2: float = 42.0
+    chi: tuple[float, ...] = (0.0, 1.0, 0.0)
+    calibration_chi: tuple[float, ...] | None = None  # medium seen at calibration; None = chi
+    dt: float = 1e-3
+    duration: float = 1.0
+    noise_std: float = 0.0
+    adc_bits: int | None = None
+    input_range: float = 1.0
+    n_trials: int = 200
+    seed: int = 0
+
+    @property
+    def n_samples(self) -> int:
+        return int(round(self.duration / self.dt))
+
+    @property
+    def encoding(self) -> AmplitudeEncoding:
+        return AmplitudeEncoding(self.f1, self.f2)
+
+
+@dataclass(frozen=True)
+class Exp001Result:
+    config: Exp001Config
+    stats: ErrorStats
+    predicted_noise_rmse: float
+    mean_input_power: float
+    latency: float
+    decoder_macs: int
+    calibration_scale: float
+    extra: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        d = asdict(self)
+        d["config"]["chi"] = list(self.config.chi)
+        return d
+
+
+# --- pipeline -----------------------------------------------------------------------------
+
+
+def _time(cfg: Exp001Config) -> np.ndarray:
+    return np.arange(cfg.n_samples) * cfg.dt
+
+
+def adc_full_scale(cfg: Exp001Config) -> float:
+    """ADC range covering the largest possible ``|P|`` for inputs in range, plus noise headroom."""
+    e_max = 2.0 * cfg.input_range  # |a cos + b cos| <= |a| + |b|
+    p_max = sum(abs(c) * e_max ** (k + 1) for k, c in enumerate(cfg.chi))
+    return p_max + 4.0 * cfg.noise_std
+
+
+def measure(
+    a: float,
+    b: float,
+    cfg: Exp001Config,
+    rng: np.random.Generator,
+    *,
+    chi: tuple[float, ...] | None = None,
+    ideal: bool = False,
+) -> np.ndarray:
+    """Physical part of the pipeline: encode -> medium -> detector (-> ADC).
+
+    ``ideal`` skips noise and digitisation (used for calibration).
+    """
+    t = _time(cfg)
+    e = superpose(cfg.encoding.encode(a, b), t)
+    p = polarisation(e, cfg.chi if chi is None else chi)
+    if ideal:
+        return p
+    p = add_noise(p, cfg.noise_std, rng)
+    if cfg.adc_bits is not None:
+        p = quantise(p, cfg.adc_bits, adc_full_scale(cfg))
+    return p
+
+
+def make_decoder(cfg: Exp001Config, rng: np.random.Generator) -> LockInDecoder:
+    """Build the lock-in decoder and calibrate it with one known pair ``(r, r)``."""
+    dec = LockInDecoder(cfg.encoding.sum_frequency, cfg.dt, cfg.n_samples)
+    r = cfg.input_range
+    cal_chi = cfg.calibration_chi if cfg.calibration_chi is not None else cfg.chi
+    try:
+        dec.calibrate(measure(r, r, cfg, rng, chi=cal_chi, ideal=True), expected=r * r)
+    except ValueError:
+        dec.scale = 0.0  # nothing at f1+f2: a linear medium has no product to calibrate on
+    return dec
+
+
+def run(cfg: Exp001Config) -> Exp001Result:
+    """Run ``cfg.n_trials`` random multiplications and compare with digital ``a * b``."""
+    rng = np.random.default_rng(cfg.seed)
+    dec = make_decoder(cfg, rng)
+    r = cfg.input_range
+    a = rng.uniform(-r, r, cfg.n_trials)
+    b = rng.uniform(-r, r, cfg.n_trials)
+    decoded = np.array([dec.decode(measure(ai, bi, cfg, rng)) for ai, bi in zip(a, b, strict=True)])
+    stats = error_stats(decoded, a * b, full_range=2.0 * r * r)
+
+    t = _time(cfg)
+    power = float(np.mean([np.mean(superpose(cfg.encoding.encode(ai, bi), t) ** 2)
+                           for ai, bi in zip(a, b, strict=True)]))
+    predicted = abs(dec.scale) * cfg.noise_std * math.sqrt(2.0 / cfg.n_samples)
+    return Exp001Result(
+        config=cfg,
+        stats=stats,
+        predicted_noise_rmse=predicted,
+        mean_input_power=power,
+        latency=cfg.duration,
+        decoder_macs=dec.multiply_accumulates,
+        calibration_scale=dec.scale,
+    )
+
+
+# --- sweeps -------------------------------------------------------------------------------
+
+
+def sweep(base: Exp001Config, name: str, values: list[Any], **fixed: Any) -> list[Exp001Result]:
+    return [run(replace(base, **fixed, **{name: v})) for v in values]
+
+
+def run_all(base: Exp001Config) -> dict[str, list[Exp001Result]]:
+    """The full Experiment 001 programme: baseline, controls and sweeps."""
+    nominal = base.chi
+    drift = [-0.2, -0.05, 0.0, 0.05, 0.2]
+    return {
+        "baseline": [run(base)],
+        "null_control_linear_medium": [run(replace(base, chi=(1.0, 0.0, 0.0)))],
+        "noise": sweep(base, "noise_std", [0.0, 1e-3, 1e-2, 3e-2, 0.1, 0.3]),
+        "adc_bits": sweep(base, "adc_bits", [4, 6, 8, 10, 12, 16], noise_std=1e-3),
+        "latency": sweep(base, "duration", [0.25, 0.5, 1.0, 2.0, 4.0], noise_std=0.1),
+        "chi2_drift": [
+            run(replace(base, chi=(nominal[0], nominal[1] * (1 + d), *nominal[2:]),
+                        calibration_chi=nominal))
+            for d in drift
+        ],
+        "chi3_contamination": sweep(
+            base, "chi", [(0.0, 1.0, c) for c in (0.0, 0.1, 0.5, 1.0)]
+        ),
+        "carrier_collision_control": sweep(
+            base, "chi", [(0.0, 1.0, c) for c in (0.0, 0.1, 0.5)], f1=30.0, f2=60.0
+        ),
+    }
+
+
+# --- reporting ----------------------------------------------------------------------------
+
+_SWEEP_PARAM = {
+    "noise": ("noise_std", lambda r: f"{r.config.noise_std:g}"),
+    "adc_bits": ("adc_bits", lambda r: str(r.config.adc_bits)),
+    "latency": ("duration", lambda r: f"{r.config.duration:g}"),
+    "chi2_drift": (
+        "chi2 / chi2_cal",
+        lambda r: f"{r.config.chi[1] / r.config.calibration_chi[1]:.2f}",
+    ),
+    "chi3_contamination": ("chi3", lambda r: f"{r.config.chi[2]:g}"),
+    "carrier_collision_control": (
+        "chi3 (f1=30, f2=60)",
+        lambda r: f"{r.config.chi[2]:g}",
+    ),
+    "baseline": ("config", lambda r: "chi2=1, no noise"),
+    "null_control_linear_medium": ("config", lambda r: "chi2=0 (linear medium)"),
+}
+
+
+def format_report(results: dict[str, list[Exp001Result]], linear_ok: bool) -> str:
+    lines = ["# storagexx Experiment 001 - results", ""]
+    lines.append(f"Decoder is a linear functional: **{'yes' if linear_ok else 'NO'}**")
+    lines.append("")
+    for name, rs in results.items():
+        label, fmt = _SWEEP_PARAM[name]
+        lines += [f"## {name}", "",
+                  f"| {label} | RMSE | max abs err | bias | eff. bits | predicted noise RMSE |",
+                  "|---|---|---|---|---|---|"]
+        for r in rs:
+            s = r.stats
+            lines.append(
+                f"| {fmt(r)} | {s.rmse:.3g} | {s.max_abs:.3g} | {s.bias:+.2g} | "
+                f"{s.effective_bits:.1f} | {r.predicted_noise_rmse:.3g} |"
+            )
+        lines.append("")
+    b = results["baseline"][0]
+    lines += [
+        "## Cost accounting (baseline)", "",
+        f"- Physical latency (readout window): {b.latency:g} time units",
+        f"- Mean input field power: {b.mean_input_power:.3g} (arbitrary units)",
+        f"- Decoder: {b.decoder_macs} multiply-accumulates per result "
+        "(a digital multiply is 1)",
+        f"- Calibration: one known pair, scale = {b.calibration_scale:.4g}",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--trials", type=int, default=200)
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--out", type=Path, default=Path("runs"))
+    args = parser.parse_args(argv)
+
+    base = Exp001Config(n_trials=args.trials, seed=args.seed)
+    results = run_all(base)
+    dec = make_decoder(base, np.random.default_rng(args.seed))
+    linear_ok = is_linear(dec.decode, base.n_samples, np.random.default_rng(args.seed))
+    report = format_report(results, linear_ok)
+    print(report)
+
+    args.out.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    path = args.out / f"exp001-{stamp}.json"
+    payload = {
+        "experiment": "001-emergent-multiplication",
+        "timestamp": stamp,
+        "seed": args.seed,
+        "decoder_linear": linear_ok,
+        "results": {k: [r.to_dict() for r in v] for k, v in results.items()},
+    }
+    path.write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")
+    print(f"Saved {path}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
