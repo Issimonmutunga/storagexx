@@ -96,6 +96,7 @@
             <label>Parasitic nonlinearity χ3 <input name="chi3" type="number" step="0.01" value="0.05"></label>
             <label>Detector noise σ <input name="noise_std" type="number" step="0.005" value="0.02"></label>
             <label>χ2 drift (fraction) <input name="drift" type="number" step="0.01" value="0.05"></label>
+            <label>Drift tilt across frequency (dispersion) <input name="dispersion" type="number" step="0.25" min="0" value="0"></label>
           </fieldset>
           <fieldset>
             <legend>Search priorities</legend>
@@ -154,6 +155,21 @@
     </div>
   </section>
 
+  <section class="dispersion" id="dispersion">
+    <h2>What if drift depends on frequency?</h2>
+    <p class="muted">The reference channel cancels drift only if the material drifts by the same amount at the data and reference frequencies. Real materials are <i>dispersive</i>: their response, and its drift, changes with frequency. Here the drift is tilted across frequency (by an unknown amount up or down), and the search was rerun at each tilt.</p>
+    <figure class="card">
+      <figcaption>
+        <h3>How much precision survives drift</h3>
+        <p class="muted" id="disp-caption">Best precision under drift found by the search, with and without a reference channel.</p>
+      </figcaption>
+      <div class="legend" id="disp-legend"></div>
+      <div class="chart" id="disp-chart"></div>
+      <p class="note" id="disp-finding"></p>
+      <details class="table-view"><summary>Show as table</summary><div id="disp-table"></div></details>
+    </figure>
+  </section>
+
   <section class="scorecard" id="scorecard">
     <h2>Feasibility scorecard</h2>
     <p class="muted">Each question has a fixed pass mark, set before the search ran. Hover or tap a card for the measured value and threshold.</p>
@@ -178,7 +194,7 @@
   </section>
 
   <footer class="footer">
-    <p><b>Read this before quoting the results.</b> This is a simulation of an idealised material: it responds instantly, loses no energy, and has no dispersion, phase matching or manufacturing variation. It shows whether the <i>method</i> holds up and where the hard problems are. It is not experimental evidence.</p>
+    <p><b>Read this before quoting the results.</b> This is a simulation of an idealised material: it responds instantly, loses no energy, and has no phase matching or manufacturing variation. Dispersion appears only as the simple drift tilt studied above. It shows whether the <i>method</i> holds up and where the hard problems are. It is not experimental evidence.</p>
     <p class="muted">storagexx · <a href="https://github.com/Issimonmutunga/storagexx">source on GitHub</a> · <a href="https://github.com/Issimonmutunga/storagexx/blob/main/BLUEPRINT.md">research blueprint</a></p>
   </footer>
 

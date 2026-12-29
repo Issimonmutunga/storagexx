@@ -167,3 +167,46 @@ def test_reference_noise_close_to_prediction():
     res = run(cfg)
     # Reference noise adds a little on top of the data-channel prediction.
     assert res.predicted_noise_rmse <= res.stats.rmse < 1.5 * res.predicted_noise_rmse
+
+
+# --- dispersive drift ----------------------------------------------------------------------
+
+from storagexx.experiments.exp001_multiplication import dispersion_error  # noqa: E402
+
+
+def test_quadratic_response_matches_square_without_dispersion():
+    from storagexx.physics import Mode, field, quadratic_response
+
+    t = np.arange(0, 1, 1e-3)
+    modes = [Mode(30, 0.7, 0.2), Mode(42, -0.4), Mode(47, 1.0, 1.1), Mode(59, 0.3)]
+    assert np.allclose(quadratic_response(modes, t), field(modes, t) ** 2, atol=1e-12)
+
+
+def test_uniform_drift_via_dispersion_model_matches_chi2_scaling():
+    a = run(replace(BASE, chi2_drift=0.05))
+    b = run(replace(BASE, chi=(0.0, BASE.chi[1] * 1.05, 0.0), calibration_chi=BASE.chi))
+    assert a.stats.rmse == pytest.approx(b.stats.rmse, rel=1e-6)
+
+
+def test_reference_residual_matches_dispersion_prediction():
+    # The decoded product is off by chi2(f_data)/chi2(f_ref) - 1 exactly.
+    for d in (0.5, 2.0):
+        cfg = replace(BASE, noise_std=0.0, adc_bits=None, chi2_drift=0.05, dispersion=d,
+                      **REFERENCE)
+        res = run(cfg)
+        rel = res.stats.max_abs / BASE.input_range**2
+        assert rel == pytest.approx(abs(dispersion_error(cfg)), rel=0.15)
+
+
+def test_reference_residual_grows_with_dispersion_and_spacing():
+    bits = [run(replace(BASE, chi2_drift=0.05, dispersion=d, **REFERENCE)).stats.effective_bits
+            for d in (0.25, 1.0, 4.0)]
+    assert bits[0] > bits[1] > bits[2]
+    near = run(replace(BASE, chi2_drift=0.05, dispersion=1.0, ref_f1=5.0, ref_f2=69.0))
+    far = run(replace(BASE, chi2_drift=0.05, dispersion=1.0, ref_f1=40.0, ref_f2=160.0))
+    assert near.stats.effective_bits > far.stats.effective_bits + 4
+
+
+def test_calibration_ignores_post_calibration_drift():
+    res = run(replace(BASE, chi2_drift=0.05, dispersion=1.0))
+    assert res.calibration_scale == pytest.approx(run(BASE).calibration_scale)

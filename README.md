@@ -120,8 +120,24 @@ decoder output nothing, and the error equals the product itself.
   `RatiometricDecoder` divides the data product by the reference product, which cancels any
   χ2 drift. It costs two extra carriers (more energy and more mixing products to avoid) and a
   second lock-in (2N instead of N multiply-accumulates). The data path stays linear, and the
-  null control still fails with χ2 removed. This assumes χ2 drifts equally at the data and
-  reference frequencies (no dispersion).
+  null control still fails with χ2 removed. This works fully only if χ2 drifts equally at
+  the data and reference frequencies.
+- **Dispersive drift cancels only partly.** With the drift tilted across frequency,
+  `drift(f) = drift·(1 + dispersion·(f − f0)/f0)` (f0 = 100 Hz), each mixing product is
+  generated with χ2 at its own frequency (`physics.quadratic_response`). The ratiometric
+  output is then off by `χ2(f_data)/χ2(f_ref) − 1 ≈ drift·dispersion·Δf/f0`, which the
+  simulation matches. At ±5% drift:
+
+  | Reference readout offset Δf (dispersion 1) | 2 Hz | 8 Hz | 16 Hz | 34 Hz | 64 Hz | 128 Hz |
+  |---|---|---|---|---|---|---|
+  | Effective bits | 10.6 | 8.6 | 7.6 | 6.5 | 5.6 | 4.7 |
+
+  | Dispersion (reference 34 Hz away) | 0 | 0.25 | 0.5 | 1 | 2 | 4 |
+  |---|---|---|---|---|---|---|
+  | Effective bits | exact | 8.5 | 7.5 | 6.5 | 5.5 | 4.5 |
+
+  Each halving of `dispersion·Δf` buys one bit. The reference should sit as close to the
+  data readout as mixing collisions and the window's frequency resolution (1/T) allow.
 - Choosing the encoding is part of the computation. Carriers whose mixing products collide
   with `f1 + f2` corrupt the result. `AmplitudeEncoding.collisions()` checks for this.
 
@@ -161,7 +177,7 @@ an experimenter controls: carrier frequencies, drive amplitude, readout window a
 The environment stays fixed and is not optimised: linear background χ1, computing
 nonlinearity χ2, parasitic χ3, detector noise and χ2 drift. Every candidate runs the
 Experiment 001 pipeline four times: nominal, ±drift without recalibration, and a null control
-with χ2 removed. Each candidate can also switch on a **reference channel** (two extra carriers
+with χ2 removed (six times if the environment sets a dispersion: both tilt signs). Each candidate can also switch on a **reference channel** (two extra carriers
 and a reference strength are genes too), and the search decides whether it pays off. Fitness is
 `worst-case bits − 0.5·log2(latency) − 0.1·log2(energy)`, where worst-case bits is the lower
 of calibrated and ±drift precision. The drift weight (0–1) trades worst-case against freshly
@@ -192,8 +208,22 @@ The search converges on reference channels by itself: about 82% of sampled setup
 and every top setup does. Without one, no configuration beats about 5 bits under drift,
 because a 5% gain error cannot be designed out. With one, drift stops being the limit. The
 verdict becomes *precise and drift-robust in this model*, with digital readout cost still
-failing as modelled. The result depends on the assumption that χ2 drifts equally at all
-frequencies; a dispersive medium would cancel only part of the drift.
+failing as modelled. 
+**Dispersion study** (`python scripts/dispersion_study.py`, 150 generations per level; results
+in `site/data/dispersion.json` and on the site). The drift tilt's sign is unknown, so each
+candidate is scored on the worse of both tilts and no frequency is drift-free:
+
+| Dispersion | 0 | 0.25 | 0.5 | 1 | 2 | 4 |
+|---|---|---|---|---|---|---|
+| Best bits under drift, calibration only | 5.1 | 5.1 | 5.0 | 4.9 | 5.0 | 5.1 |
+| Best bits under drift, with reference | 11.9 | 11.7 | 11.3 | 10.9 | 10.4 | 9.6 |
+
+The search keeps the drift criterion passing at every level tested. It does this by placing
+the reference readout **1 Hz** from the data readout, the finest spacing the frequency grid
+and window allow, and by choosing longer windows (2–4 s), so robustness is paid for in
+latency. By the formula above, a 1 Hz offset stays above 6 bits up to a tilt of roughly 50;
+that figure is extrapolated, not simulated. A linear tilt is the gentlest kind of dispersion;
+near a material resonance, drift can change much faster with frequency.
 
 | Endpoint | Purpose |
 |---|---|
@@ -211,4 +241,4 @@ See [BLUEPRINT.md §11](BLUEPRINT.md#11-roadmap-first-six-months). Next up:
 - Run Experiment 001 through the coupled-mode network (resonant, dispersive medium)
 - Compare other encodings: phase, frequency/log, spatial modes (Experiment 01)
 - Meep-based 2D FDTD field engine alongside the coupled-mode model
-- Model frequency-dependent (dispersive) χ2 drift, which a reference channel can only partly cancel
+- Replace the linear drift tilt with a resonant (Lorentzian) χ2 whose drift is sharpest near resonance

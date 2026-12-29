@@ -87,8 +87,9 @@ def assess(evals: list[dict[str, Any]], generations: list[dict[str, Any]]) -> di
         drift_finding = (
             f"Worst-case bits when chi2 drifts. The most robust setup uses a reference channel "
             f"(best without one: {best_plain:.1f} bits), at the cost of extra carriers and a "
-            f"second lock-in ({robust['decoder_macs']} MACs). Assumes chi2 drifts equally at "
-            "the data and reference frequencies."
+            f"second lock-in ({robust['decoder_macs']} MACs). Its reference readout sits "
+            f"{abs(robust['fr1'] + robust['fr2'] - robust['f1'] - robust['f2']):g} Hz from the "
+            "data readout; under dispersive drift, the closer the better."
         )
     elif with_ref:
         drift_finding = ("Worst-case bits when chi2 drifts. Reference channels were tried but did "
@@ -161,7 +162,8 @@ def assess(evals: list[dict[str, Any]], generations: list[dict[str, Any]]) -> di
             "best": best,
         },
         "caveat": "Idealised simulation: instantaneous, lossless point medium; no dispersion, "
-                  "phase matching or fabrication variance, and chi2 drift is assumed identical at "
-                  "every frequency (which is what lets a reference channel cancel it). Not "
+                  "phase matching or fabrication variance. Drift dispersion is a linear model set "
+                  "by the environment; a reference channel cancels drift only to the extent it "
+                  "is the same at the data and reference frequencies. Not "
                   "experimental evidence.",
     }

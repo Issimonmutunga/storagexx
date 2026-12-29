@@ -148,3 +148,21 @@ def test_drift_weight_selects_worst_case_precision():
 
     assert fitness(12, 5, 1, 1, Weights(drift=1.0)) == pytest.approx(5)
     assert fitness(12, 5, 1, 1, Weights(drift=0.0)) == pytest.approx(12)
+
+
+def test_dispersion_penalises_distant_reference():
+    env = Environment(n_trials=12, dispersion=1.0)
+    near = evaluate(Candidate(30, 42, 1.0, 2.0, 14, True, 5, 69, 2.0), env, Weights())
+    far = evaluate(Candidate(30, 42, 1.0, 2.0, 14, True, 40, 160, 2.0), env, Weights())
+    uniform = evaluate(Candidate(30, 42, 1.0, 2.0, 14, True, 40, 160, 2.0), FAST, Weights())
+    assert near.drift_bits > far.drift_bits + 3
+    assert uniform.drift_bits > far.drift_bits + 3
+
+
+def test_dispersion_leaves_no_drift_free_frequency():
+    # With unknown tilt sign, plain setups do no better than under uniform drift.
+    env = Environment(n_trials=12, dispersion=4.0)
+    for f1, f2 in [(30, 42), (60, 140), (5, 10)]:
+        plain = evaluate(Candidate(f1, f2, 1.0, 2.0, 14), env, Weights())
+        uniform = evaluate(Candidate(f1, f2, 1.0, 2.0, 14), FAST, Weights())
+        assert plain.drift_bits <= uniform.drift_bits + 1e-6

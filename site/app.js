@@ -422,12 +422,61 @@ $("env-form").addEventListener("submit", (ev) => {
   ev.preventDefault();
   const fd = new FormData(ev.target), n = (k) => Number(fd.get(k));
   resetLive(
-    { chi1: n("chi1"), chi2: n("chi2"), chi3: n("chi3"), noise_std: n("noise_std"), drift: n("drift") },
+    { chi1: n("chi1"), chi2: n("chi2"), chi3: n("chi3"), noise_std: n("noise_std"), drift: n("drift"), dispersion: n("dispersion") },
     { latency: n("latency"), energy: n("energy"), drift: n("w_drift") },
   );
 });
+// ---------- dispersion study (static) ---------------------------------------------------------
+
+const DRIFT_PASS = 6;
+
+function spacingText(L) {
+  const sp = [...new Set(L.filter((l) => l.best_ref).map((l) => l.best_ref.spacing_hz))];
+  const where = sp.length === 1 ? `just <b>${sp[0]} Hz</b> from the data readout at every tilt` : `${sp.map((x) => `${x} Hz`).join(" / ")} from the data readout`;
+  return `How it copes: the search puts the reference readout ${where}. The closer the two readouts, the more alike their drift. The listening window sets the limit: two readouts must differ by at least one cycle per window to be told apart.`;
+}
+
+function renderDispersion() {
+  const study = state.dispersion, c = $("disp-chart");
+  if (!study?.levels?.length) { $("dispersion").hidden = true; return; }
+  const L = study.levels;
+  $("disp-legend").innerHTML = `<span><i class="dot" style="background:var(--series-1)"></i>With reference channel</span><span><i class="dot" style="background:var(--series-2)"></i>Calibration only</span><span><i style="background:var(--axis)"></i>Pass mark (${DRIFT_PASS} bits)</span>`;
+  const f = frame(c, "Drift tilt across frequency (dispersion)", "Precision under drift, bits");
+  const series = [{ key: "ref_drift_bits", color: "var(--series-1)", name: "With reference" }, { key: "plain_drift_bits", color: "var(--series-2)", name: "Calibration only" }];
+  const xMax = Math.max(...L.map((l) => l.dispersion));
+  const vals = L.flatMap((l) => [l.ref_drift_bits, l.plain_drift_bits]).filter((v) => v != null).concat([0, DRIFT_PASS]);
+  const yT = niceTicks(0, Math.max(...vals)), yMax = yT[yT.length - 1];
+  // Square-root x axis: the low-dispersion end is where the reference changes fastest.
+  const xs = (x) => f.m.left + Math.sqrt(x / xMax) * f.iw;
+  const ys = (y) => f.m.top + f.ih - (y / yMax) * f.ih;
+  axes(f, xs, ys, L.map((l) => l.dispersion), yT, (v) => fmt(v, v % 1 ? 2 : 0), (v) => fmt(v, 0));
+  el("line", { x1: f.m.left, x2: f.m.left + f.iw, y1: ys(DRIFT_PASS), y2: ys(DRIFT_PASS), stroke: "var(--axis)", "stroke-dasharray": "4 4" }, f.svg);
+  el("text", { x: f.m.left + f.iw + 6, y: ys(DRIFT_PASS) + 4, class: "axis-title" }, f.svg).textContent = "Pass mark";
+  for (const s of series) {
+    const pts = L.filter((l) => l[s.key] != null);
+    el("path", { d: pts.map((l, i) => `${i ? "L" : "M"}${xs(l.dispersion).toFixed(1)},${ys(l[s.key]).toFixed(1)}`).join(""), fill: "none", stroke: s.color, "stroke-width": 2, "stroke-linejoin": "round" }, f.svg);
+    for (const l of pts) el("circle", { cx: xs(l.dispersion), cy: ys(l[s.key]), r: 4.5, fill: s.color, stroke: "var(--surface-1)", "stroke-width": 2 }, f.svg);
+    const last = pts[pts.length - 1];
+    if (last) el("text", { x: f.m.left + f.iw + 6, y: ys(last[s.key]) + (s.key === "ref_drift_bits" ? -4 : 12), class: "label" }, f.svg).textContent = s.name.split(" ")[0] === "With" ? "Reference" : "Calibration";
+  }
+  const tip = (l) => `<b>Dispersion ${fmt(l.dispersion, 2)}</b>${row("With reference", `${fmt(l.ref_drift_bits, 2)} bits`)}${row("Calibration only", `${fmt(l.plain_drift_bits, 2)} bits`)}${l.best_ref ? row("Reference readout offset", `${l.best_ref.spacing_hz} Hz`) : ""}${row("Top setups using a reference", `${Math.round((l.ref_share_top50 ?? 0) * 100)}%`)}${row("Setups tested", fmtInt(l.evaluations))}`;
+  L.forEach((l, i) => {
+    const x0 = i ? (xs(L[i - 1].dispersion) + xs(l.dispersion)) / 2 : f.m.left;
+    const x1 = i < L.length - 1 ? (xs(l.dispersion) + xs(L[i + 1].dispersion)) / 2 : f.m.left + f.iw;
+    const hit = el("rect", { x: x0, y: f.m.top, width: Math.max(1, x1 - x0), height: f.ih, fill: "transparent" }, f.svg);
+    hit.addEventListener("mousemove", (ev) => showTip(tip(l), ev.clientX, ev.clientY));
+    hit.addEventListener("mouseleave", hideTip);
+  });
+  const passes = L.filter((l) => (l.ref_drift_bits ?? 0) >= DRIFT_PASS);
+  const lastPass = passes.length ? passes[passes.length - 1].dispersion : null;
+  const firstFail = L.find((l) => (l.ref_drift_bits ?? 0) < DRIFT_PASS);
+  $("disp-finding").innerHTML = `Without a reference channel, precision under drift stays near <b>${fmt(Math.max(...L.map((l) => l.plain_drift_bits ?? 0)), 1)} bits</b> whatever the tilt. With one, it ${firstFail ? (lastPass == null ? "never reaches the pass mark" : `passes up to a tilt of <b>${fmt(lastPass, 2)}</b>, then falls to <b>${fmt(firstFail.ref_drift_bits, 1)} bits</b> at ${fmt(firstFail.dispersion, 2)}`) : `passes at every tilt tested, still <b>${fmt(L[L.length - 1].ref_drift_bits, 1)} bits</b> at the steepest (${fmt(L[L.length - 1].dispersion, 0)})`}. ${spacingText(L)} A reference held 34 Hz away does far worse: 6.5 bits at tilt 1 and 4.5 at tilt 4 (Experiment 001).`;
+  $("disp-caption").textContent = `Best precision under ±${Math.round(study.drift * 100)}% drift found by the search (${fmtInt(study.generations)} rounds per tilt). Tilt 1 means the drift changes by its own size for every ${study.dispersion_f0} Hz of frequency.`;
+  $("disp-table").innerHTML = `<table class="data"><thead><tr><th class="num">Dispersion</th><th class="num">With reference, bits</th><th class="num">Calibration only, bits</th><th class="num">Reference offset, Hz</th><th class="num">Top setups with reference</th></tr></thead><tbody>${L.map((l) => `<tr><td class="num">${fmt(l.dispersion, 2)}</td><td class="num">${fmt(l.ref_drift_bits, 2)}</td><td class="num">${fmt(l.plain_drift_bits, 2)}</td><td class="num">${l.best_ref ? l.best_ref.spacing_hz : "—"}</td><td class="num">${Math.round((l.ref_share_top50 ?? 0) * 100)}%</td></tr>`).join("")}</tbody></table>`;
+}
+
 let resizeTimer;
-addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(render, 150); });
+addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { render(); renderDispersion(); }, 150); });
 
 (async function boot() {
   try {
@@ -445,4 +494,10 @@ addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setT
   }
   engineUI();
   render();
+  try {
+    state.dispersion = await (await fetch("data/dispersion.json")).json();
+  } catch (err) {
+    console.error(err);
+  }
+  renderDispersion();
 })();

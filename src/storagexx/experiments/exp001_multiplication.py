@@ -47,7 +47,7 @@ from storagexx.interpretation import (
     error_stats,
     is_linear,
 )
-from storagexx.physics import add_noise, polarisation, quantise
+from storagexx.physics import add_noise, polarisation, quadratic_response, quantise
 from storagexx.physics import field as superpose
 
 
@@ -71,6 +71,17 @@ class Exp001Config:
     ref_f1: float | None = None
     ref_f2: float | None = None
     ref_amp: float = 1.0
+    # Drift of chi2 *after* calibration, possibly frequency dependent (dispersive):
+    #   chi2(f) = chi2 * (1 + chi2_drift * (1 + dispersion * (f - dispersion_f0) / dispersion_f0))
+    # dispersion = 0 is a uniform drift; 1 doubles the drift at 2*f0 and removes it at 0 Hz.
+    chi2_drift: float = 0.0
+    dispersion: float = 0.0
+    dispersion_f0: float = 100.0
+
+    def chi2_gain(self, f: float) -> float:
+        """Relative chi2 strength at output frequency ``f`` under the configured drift."""
+        slope = self.dispersion * (f - self.dispersion_f0) / self.dispersion_f0
+        return 1.0 + self.chi2_drift * (1.0 + slope)
 
     @property
     def n_samples(self) -> int:
@@ -114,7 +125,13 @@ def adc_full_scale(cfg: Exp001Config) -> float:
     e_max = 2.0 * cfg.input_range  # |a cos + b cos| <= |a| + |b|
     if cfg.has_reference:
         e_max += 2.0 * abs(cfg.ref_amp)
-    p_max = sum(abs(c) * e_max ** (k + 1) for k, c in enumerate(cfg.chi))
+    chi = list(cfg.chi)
+    if len(chi) > 1:
+        # chi2 products span 0 Hz to twice the highest carrier; gain is linear in f.
+        f_top = 2 * max(cfg.encoding.carriers)
+        worst = max(abs(cfg.chi2_gain(0.0)), abs(cfg.chi2_gain(f_top)), 1.0)
+        chi[1] = chi[1] * worst
+    p_max = sum(abs(c) * e_max ** (k + 1) for k, c in enumerate(chi))
     return p_max + 4.0 * cfg.noise_std
 
 
@@ -126,14 +143,23 @@ def measure(
     *,
     chi: tuple[float, ...] | None = None,
     ideal: bool = False,
+    drifted: bool = True,
 ) -> np.ndarray:
     """Physical part of the pipeline: encode -> medium -> detector (-> ADC).
 
-    ``ideal`` skips noise and digitisation (used for calibration).
+    ``ideal`` skips noise and digitisation (used for calibration). ``drifted=False`` measures
+    the medium as it was at calibration time, ignoring ``cfg.chi2_drift``.
     """
     t = _time(cfg)
-    e = superpose(cfg.encoding.encode(a, b), t)
-    p = polarisation(e, cfg.chi if chi is None else chi)
+    modes = cfg.encoding.encode(a, b)
+    e = superpose(modes, t)
+    chi = cfg.chi if chi is None else chi
+    if drifted and cfg.chi2_drift and len(chi) > 1 and chi[1]:
+        # Dispersive chi2: each mixing product gets the drift at its own frequency.
+        p = polarisation(e, (chi[0], 0.0, *chi[2:]))
+        p = p + chi[1] * quadratic_response(modes, t, cfg.chi2_gain)
+    else:
+        p = polarisation(e, chi)
     if ideal:
         return p
     p = add_noise(p, cfg.noise_std, rng)
@@ -161,7 +187,9 @@ def make_decoder(
     r = cfg.input_range
     cal_chi = cfg.calibration_chi if cfg.calibration_chi is not None else cfg.chi
     try:
-        dec.calibrate(measure(r, r, cfg, rng, chi=cal_chi, ideal=True), expected=r * r)
+        dec.calibrate(
+            measure(r, r, cfg, rng, chi=cal_chi, ideal=True, drifted=False), expected=r * r
+        )
     except ValueError:
         dec.scale = 0.0  # nothing at f1+f2: a linear medium has no product to calibrate on
     return dec
@@ -199,13 +227,28 @@ def _effective_gain(
     """Factor from raw lock-in units to output units (for the noise prediction)."""
     if isinstance(dec, LockInDecoder):
         return dec.scale
-    r = dec.ref.raw(measure(0.0, 0.0, cfg, rng, ideal=True))
+    r = dec.ref.raw(measure(0.0, 0.0, cfg, rng, ideal=True, drifted=False))
     return 0.0 if r == 0 else dec.ref_product / r
 
 
 # --- sweeps -------------------------------------------------------------------------------
 
 REFERENCE = {"ref_f1": 47.0, "ref_f2": 59.0, "ref_amp": 1.0}  # collision-free with 30/42 Hz
+DISPERSIONS = [0.0, 0.25, 0.5, 1.0, 2.0, 4.0]
+# Reference pairs (collision-free with 30/42 Hz) whose readout sits 2 to 128 Hz above 72 Hz.
+REFERENCE_SPACINGS = [(5.0, 69.0), (5.0, 75.0), (5.0, 83.0), (47.0, 59.0), (5.0, 131.0), (40.0, 160.0)]
+
+
+def dispersion_error(cfg: Exp001Config) -> float:
+    """Predicted relative gain error of the ratiometric readout under dispersive drift.
+
+    ``chi2(f_data) / chi2(f_ref) - 1``; the decoded product is off by this fraction. Without a
+    reference it is just the drift at the data frequency.
+    """
+    g_data = cfg.chi2_gain(cfg.encoding.sum_frequency)
+    if not cfg.has_reference:
+        return g_data - 1.0
+    return g_data / cfg.chi2_gain(cfg.encoding.ref_sum_frequency) - 1.0
 
 
 def sweep(base: Exp001Config, name: str, values: list[Any], **fixed: Any) -> list[Exp001Result]:
@@ -232,6 +275,13 @@ def run_all(base: Exp001Config) -> dict[str, list[Exp001Result]]:
                         calibration_chi=nominal, **REFERENCE))
             for d in drift
         ],
+        "dispersive_drift_with_reference": sweep(
+            base, "dispersion", DISPERSIONS, chi2_drift=0.05, **REFERENCE
+        ),
+        "reference_spacing_under_dispersion": [
+            run(replace(base, chi2_drift=0.05, dispersion=1.0, ref_f1=r1, ref_f2=r2))
+            for r1, r2 in REFERENCE_SPACINGS
+        ],
         "chi3_contamination": sweep(
             base, "chi", [(0.0, 1.0, c) for c in (0.0, 0.1, 0.5, 1.0)]
         ),
@@ -254,6 +304,14 @@ _SWEEP_PARAM = {
     "chi2_drift_with_reference": (
         "chi2 / chi2_cal (reference at 47+59 Hz)",
         lambda r: f"{r.config.chi[1] / r.config.calibration_chi[1]:.2f}",
+    ),
+    "dispersive_drift_with_reference": (
+        "dispersion (+5% drift, ref 47+59 Hz)",
+        lambda r: f"{r.config.dispersion:g}",
+    ),
+    "reference_spacing_under_dispersion": (
+        "ref readout - data readout, Hz (dispersion 1)",
+        lambda r: f"{r.config.encoding.ref_sum_frequency - r.config.encoding.sum_frequency:+g}",
     ),
     "chi3_contamination": ("chi3", lambda r: f"{r.config.chi[2]:g}"),
     "carrier_collision_control": (

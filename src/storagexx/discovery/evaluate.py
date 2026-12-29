@@ -3,7 +3,10 @@
 Each evaluation runs the Experiment 001 pipeline four times:
 
 1. **nominal** — environment noise, ADC and nonlinearities, calibrated at nominal chi2;
-2. **drift +/-** — chi2 off by ``+/- drift`` with calibration left at nominal;
+2. **drift +/-** — chi2 off by ``+/- drift`` with calibration left at nominal. With
+   ``dispersion > 0`` the drift also tilts with frequency (see ``Exp001Config.chi2_gain``)
+   with unknown sign: both tilts are tried and the worst case kept, so no frequency is free of
+   drift, and a reference channel at a different frequency cancels it only partly;
 3. **null control** — the same configuration in a linear medium (chi2 = 0).
 
 The null control guards the search itself: a candidate whose readout still produces ``a*b``
@@ -32,6 +35,9 @@ class Environment:
     chi3: float = 0.05  # parasitic third-order response
     noise_std: float = 0.02  # detector noise per sample
     drift: float = 0.05  # fractional chi2 drift between calibration and use
+    # Frequency tilt of that drift, sign unknown: drift(f) = drift*(1 +/- dispersion*(f-f0)/f0).
+    dispersion: float = 0.0
+    dispersion_f0: float = 100.0
     dt: float = 1e-3
     n_trials: int = 48
     seed: int = 0  # common random numbers: every candidate sees the same noise draws
@@ -122,8 +128,10 @@ def evaluate(c: Candidate, env: Environment, weights: Weights) -> Evaluation:
         base = replace(base, ref_f1=float(c.fr1), ref_f2=float(c.fr2), ref_amp=c.ref_drive)
     nominal = run(base)
     drift_runs = [
-        run(replace(base, chi=(env.chi1, env.chi2 * (1 + s * env.drift), env.chi3)))
+        run(replace(base, chi2_drift=s * env.drift, dispersion=tilt * env.dispersion,
+                    dispersion_f0=env.dispersion_f0))
         for s in (-1, 1)
+        for tilt in ((1, -1) if env.dispersion else (1,))
     ]
     # Same decoder (calibrated in the real medium), but the chi2 term removed from the physics.
     null = run(replace(base, chi=(env.chi1, 0.0, env.chi3)))
