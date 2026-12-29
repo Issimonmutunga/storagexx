@@ -1,0 +1,147 @@
+"""Evaluate a candidate configuration under a fixed, realistic environment.
+
+Each evaluation runs the Experiment 001 pipeline four times:
+
+1. **nominal** — environment noise, ADC and nonlinearities, calibrated at nominal chi2;
+2. **drift +/-** — chi2 off by ``+/- drift`` with calibration left at nominal;
+3. **null control** — the same configuration in a linear medium (chi2 = 0).
+
+The null control guards the search itself: a candidate whose readout still produces ``a*b``
+without the chi2 medium would mean the software, not the physics, is multiplying. It can
+never pass with the current linear decoder, but the check stays so future decoders cannot
+quietly break the rule.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import asdict, dataclass, field, replace
+
+import numpy as np
+
+from storagexx.discovery.space import Candidate
+from storagexx.experiments.exp001_multiplication import Exp001Config, run
+from storagexx.interpretation import AmplitudeEncoding
+
+
+@dataclass(frozen=True)
+class Environment:
+    """The medium and measurement conditions candidates must cope with (not optimised)."""
+
+    chi1: float = 1.0  # linear background response; consumes ADC dynamic range
+    chi2: float = 0.2  # the computing nonlinearity
+    chi3: float = 0.05  # parasitic third-order response
+    noise_std: float = 0.02  # detector noise per sample
+    drift: float = 0.05  # fractional chi2 drift between calibration and use
+    dt: float = 1e-3
+    n_trials: int = 48
+    seed: int = 0  # common random numbers: every candidate sees the same noise draws
+
+    @property
+    def chi(self) -> tuple[float, float, float]:
+        return (self.chi1, self.chi2, self.chi3)
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class Weights:
+    """Scalarised fitness: ``bits - latency * log2(duration) - energy * log2(energy)``."""
+
+    latency: float = 0.5
+    energy: float = 0.1
+    drift: float = 0.0  # weight on drift-robust bits (0 = report only)
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class Evaluation:
+    candidate: Candidate
+    effective_bits: float
+    drift_bits: float
+    rmse: float
+    latency: float
+    energy: float
+    decoder_macs: int
+    collisions: int
+    null_ratio: float
+    null_control_ok: bool
+    fitness: float
+    extra: dict = field(default_factory=dict)
+
+    def to_dict(self) -> dict:
+        d = asdict(self)
+        d["candidate"] = self.candidate.to_dict()
+        return d
+
+    @classmethod
+    def from_dict(cls, d: dict) -> Evaluation:
+        d = dict(d)
+        d["candidate"] = Candidate.from_dict(d["candidate"])
+        return cls(**d)
+
+
+def _bits(x: float) -> float:
+    return 60.0 if math.isinf(x) else float(x)  # cap "exact" for storage/plotting
+
+
+def fitness(bits: float, drift_bits: float, latency: float, energy: float, w: Weights) -> float:
+    return (
+        bits
+        + w.drift * drift_bits
+        - w.latency * math.log2(latency)
+        - w.energy * math.log2(max(energy, 1e-12))
+    )
+
+
+def evaluate(c: Candidate, env: Environment, weights: Weights) -> Evaluation:
+    base = Exp001Config(
+        f1=float(c.f1),
+        f2=float(c.f2),
+        chi=env.chi,
+        calibration_chi=env.chi,
+        dt=env.dt,
+        duration=c.duration,
+        noise_std=env.noise_std,
+        adc_bits=c.adc_bits,
+        input_range=c.drive,
+        n_trials=env.n_trials,
+        seed=env.seed,
+    )
+    nominal = run(base)
+    drift_runs = [
+        run(replace(base, chi=(env.chi1, env.chi2 * (1 + s * env.drift), env.chi3)))
+        for s in (-1, 1)
+    ]
+    # Same decoder (calibrated in the real medium), but the chi2 term removed from the physics.
+    null = run(replace(base, chi=(env.chi1, 0.0, env.chi3)))
+
+    # RMS of the true products: what the error equals if nothing is decoded.
+    rng = np.random.default_rng(env.seed)
+    r = c.drive
+    a, b = rng.uniform(-r, r, env.n_trials), rng.uniform(-r, r, env.n_trials)
+    rms_product = float(np.sqrt(np.mean((a * b) ** 2)))
+    null_ratio = null.stats.rmse / rms_product if rms_product > 0 else 1.0
+
+    bits = _bits(nominal.stats.effective_bits)
+    drift_bits = min(_bits(d.stats.effective_bits) for d in drift_runs)
+    energy = nominal.mean_input_power * c.duration
+    collisions = len(AmplitudeEncoding(float(c.f1), float(c.f2)).collisions())
+    ok = null_ratio > 0.9  # decoded ~nothing without the chi2 medium
+    fit = fitness(bits, drift_bits, c.duration, energy, weights) if ok else -1e9
+    return Evaluation(
+        candidate=c,
+        effective_bits=bits,
+        drift_bits=drift_bits,
+        rmse=nominal.stats.rmse,
+        latency=c.duration,
+        energy=energy,
+        decoder_macs=nominal.decoder_macs,
+        collisions=collisions,
+        null_ratio=null_ratio,
+        null_control_ok=ok,
+        fitness=fit,
+    )

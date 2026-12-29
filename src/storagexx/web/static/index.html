@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>storagexx Discovery</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="viz-root">
+  <header class="top">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="22" height="22"><path d="M2 12c2.5-6 5-6 7.5 0s5 6 7.5 0 3.5-4 5-2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </span>
+      <div>
+        <h1>storagexx Discovery</h1>
+        <p class="sub">Self-training search for electromagnetic computing configurations · Experiment 001</p>
+      </div>
+    </div>
+    <div class="controls">
+      <span id="run-pill" class="pill" role="status"><span class="dot"></span><span id="run-state">Connecting…</span></span>
+      <button id="toggle" class="btn primary" type="button">Pause training</button>
+      <a class="btn" id="export-csv" href="/api/export.csv">Export CSV</a>
+      <a class="btn" id="export-json" href="/api/export.json">Export JSON</a>
+    </div>
+  </header>
+
+  <main>
+    <section class="verdict" aria-live="polite">
+      <div>
+        <h2 class="eyebrow">Feasibility verdict</h2>
+        <p id="verdict" class="verdict-text">—</p>
+      </div>
+      <p id="run-meta" class="muted"></p>
+    </section>
+
+    <section class="tiles">
+      <div class="tile"><span class="tile-label">Generation</span><span class="tile-value" id="t-gen">—</span></div>
+      <div class="tile"><span class="tile-label">Configurations simulated</span><span class="tile-value" id="t-evals">—</span></div>
+      <div class="tile"><span class="tile-label">Best precision</span><span class="tile-value" id="t-bits">—</span><span class="tile-note">effective bits, calibrated</span></div>
+      <div class="tile"><span class="tile-label">Best under ±drift</span><span class="tile-value" id="t-drift">—</span><span class="tile-note">worst-case bits, no recalibration</span></div>
+    </section>
+
+    <section class="grid2">
+      <figure class="card">
+        <figcaption>
+          <h3>Learning curve</h3>
+          <p class="muted">Fitness of the best and median configuration in the population, per generation.</p>
+        </figcaption>
+        <div class="legend" id="lc-legend"></div>
+        <div class="chart" id="learning-chart"></div>
+        <details class="table-view"><summary>Table view</summary><div id="learning-table"></div></details>
+      </figure>
+      <figure class="card">
+        <figcaption>
+          <h3>Precision vs energy</h3>
+          <p class="muted">Each dot is one simulated configuration. Pareto-optimal ones (best bits for their energy and latency) are highlighted.</p>
+        </figcaption>
+        <div class="legend" id="sc-legend"></div>
+        <div class="chart" id="scatter-chart"></div>
+        <details class="table-view"><summary>Table view (Pareto front)</summary><div id="pareto-table"></div></details>
+      </figure>
+    </section>
+
+    <section class="card">
+      <h3>Feasibility criteria</h3>
+      <p class="muted">Thresholds are fixed in <code>storagexx/discovery/feasibility.py</code>. Status updates as the search trains.</p>
+      <table class="data criteria">
+        <thead><tr><th>Criterion</th><th>Status</th><th>Measured</th><th>Threshold</th><th>What it means</th></tr></thead>
+        <tbody id="criteria"></tbody>
+      </table>
+    </section>
+
+    <section class="grid2">
+      <div class="card">
+        <h3>Best configuration so far</h3>
+        <dl id="best" class="kv"></dl>
+      </div>
+      <div class="card">
+        <h3>Start a new run</h3>
+        <p class="muted">Change the environment the configurations must survive, or what the search optimises. Previous runs are kept.</p>
+        <form id="new-run" class="form">
+          <fieldset>
+            <legend>Environment (medium and detector)</legend>
+            <label>χ1 linear background <input name="chi1" type="number" step="0.1" value="1.0"></label>
+            <label>χ2 computing nonlinearity <input name="chi2" type="number" step="0.05" value="0.2"></label>
+            <label>χ3 parasitic nonlinearity <input name="chi3" type="number" step="0.01" value="0.05"></label>
+            <label>Detector noise σ <input name="noise_std" type="number" step="0.005" value="0.02"></label>
+            <label>χ2 drift (fraction) <input name="drift" type="number" step="0.01" value="0.05"></label>
+          </fieldset>
+          <fieldset>
+            <legend>Fitness weights</legend>
+            <label>Latency penalty <input name="w_latency" type="number" step="0.1" value="0.5"></label>
+            <label>Energy penalty <input name="w_energy" type="number" step="0.05" value="0.1"></label>
+            <label>Drift-robustness reward <input name="w_drift" type="number" step="0.1" value="0"></label>
+          </fieldset>
+          <label class="wide">Note <input name="note" type="text" placeholder="e.g. low-noise detector"></label>
+          <button class="btn primary" type="submit">Start new run</button>
+          <span id="form-msg" class="muted" role="status"></span>
+        </form>
+      </div>
+    </section>
+
+    <section class="card">
+      <h3>Top configurations</h3>
+      <div class="scroll"><table class="data" id="top-table"></table></div>
+    </section>
+
+    <footer class="caveat">
+      <p id="caveat"></p>
+      <p class="muted">Data is stored in <code>runs/discovery.sqlite</code>. Every evaluation is kept, so the assessment can be re-derived from raw data.</p>
+    </footer>
+  </main>
+  <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
+</div>
+<script src="/static/app.js" type="module"></script>
+</body>
+</html>

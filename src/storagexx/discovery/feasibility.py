@@ -1,0 +1,149 @@
+"""Turn stored discovery data into a feasibility assessment.
+
+Each criterion has a stated threshold and a status: ``pass``, ``partial``, ``fail`` or
+``pending`` (not enough evidence yet). Thresholds are deliberately explicit so the verdict can
+be argued with: change them here, not in the UI.
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+from typing import Any
+
+PRECISION_TARGET = 8.0  # bits: int8-class inference precision
+PRECISION_PARTIAL = 6.0
+DRIFT_TARGET = 6.0
+DRIFT_PARTIAL = 4.0
+MIN_EVALUATIONS = 200
+CONVERGENCE_WINDOW = 15
+CONVERGENCE_EPS = 0.05
+
+
+@dataclass(frozen=True)
+class Criterion:
+    key: str
+    name: str
+    status: str  # pass | partial | fail | pending
+    value: str
+    threshold: str
+    finding: str
+
+    def to_dict(self) -> dict[str, str]:
+        return asdict(self)
+
+
+def pareto_front(evals: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Non-dominated evaluations: maximise effective bits, minimise latency and energy."""
+    front = []
+    for e in evals:
+        dominated = False
+        for o in evals:
+            if o is e:
+                continue
+            better_or_equal = (
+                o["effective_bits"] >= e["effective_bits"]
+                and o["latency"] <= e["latency"]
+                and o["energy"] <= e["energy"]
+            )
+            strictly = (
+                o["effective_bits"] > e["effective_bits"]
+                or o["latency"] < e["latency"]
+                or o["energy"] < e["energy"]
+            )
+            if better_or_equal and strictly:
+                dominated = True
+                break
+        if not dominated:
+            front.append(e)
+    return sorted(front, key=lambda e: (e["latency"], e["energy"]))
+
+
+def _grade(value: float, target: float, partial: float) -> str:
+    if value >= target:
+        return "pass"
+    return "partial" if value >= partial else "fail"
+
+
+def assess(evals: list[dict[str, Any]], generations: list[dict[str, Any]]) -> dict[str, Any]:
+    if not evals:
+        return {"verdict": "No data yet: start the trainer.", "criteria": [], "evidence": {}}
+
+    best_bits = max(e["effective_bits"] for e in evals)
+    best_drift = max(e["drift_bits"] for e in evals)
+    best = max(evals, key=lambda e: e["fitness"])
+    n = len(evals)
+    criteria: list[Criterion] = []
+
+    criteria.append(Criterion(
+        "precision", "Precision under noise", _grade(best_bits, PRECISION_TARGET, PRECISION_PARTIAL),
+        f"{best_bits:.1f} bits", f">= {PRECISION_TARGET:g} bits",
+        "Best effective resolution found with detector noise, ADC and parasitic nonlinearity.",
+    ))
+    criteria.append(Criterion(
+        "drift", "Robustness to chi2 drift", _grade(best_drift, DRIFT_TARGET, DRIFT_PARTIAL),
+        f"{best_drift:.1f} bits", f">= {DRIFT_TARGET:g} bits",
+        "Worst-case bits when chi2 drifts after calibration. A shortfall means the hardware "
+        "needs continuous recalibration or a reference channel.",
+    ))
+    null_ok = all(e["null_control_ok"] for e in evals)
+    criteria.append(Criterion(
+        "attribution", "Computation attributable to the medium",
+        "pass" if null_ok else "fail",
+        f"{sum(bool(e['null_control_ok']) for e in evals)}/{n} null controls passed",
+        "all pass",
+        "With chi2 removed, the same encoder and decoder must not produce a*b.",
+    ))
+    macs = min(e["decoder_macs"] for e in evals)
+    criteria.append(Criterion(
+        "readout", "Readout cost vs digital multiply", "fail" if macs > 10 else "pass",
+        f"{macs} MACs per product", "<= 10 MACs (a digital multiply is 1)",
+        "As modelled, digital lock-in readout costs far more than the multiply it replaces. "
+        "Any advantage requires analog or massively parallel readout.",
+    ))
+    top = sorted(evals, key=lambda e: e["fitness"], reverse=True)[:10]
+    clean = sum(e["collisions"] == 0 for e in top)
+    criteria.append(Criterion(
+        "encoding", "Encoding hygiene (top 10)", "pass" if clean == len(top) else "partial",
+        f"{clean}/{len(top)} collision-free", "all collision-free",
+        "Whether the search learned to avoid carriers whose mixing products hit f1+f2.",
+    ))
+    if len(generations) >= CONVERGENCE_WINDOW:
+        recent = generations[-CONVERGENCE_WINDOW:]
+        gain = recent[-1]["best_fitness"] - recent[0]["best_fitness"]
+        status = "pass" if gain < CONVERGENCE_EPS else "partial"
+        value = f"+{gain:.3f} over last {CONVERGENCE_WINDOW} generations"
+    else:
+        status, value = "pending", f"{len(generations)}/{CONVERGENCE_WINDOW} generations"
+    criteria.append(Criterion(
+        "convergence", "Search convergence", status, value, f"gain < {CONVERGENCE_EPS}",
+        "Results are provisional until the search stops finding better configurations.",
+    ))
+    criteria.append(Criterion(
+        "evidence", "Evidence volume", "pass" if n >= MIN_EVALUATIONS else "pending",
+        f"{n} evaluations", f">= {MIN_EVALUATIONS}",
+        "Number of distinct configurations simulated in this run.",
+    ))
+
+    by_key = {c.key: c.status for c in criteria}
+    if "pending" in (by_key["convergence"], by_key["evidence"]):
+        verdict = "Provisional: keep training until convergence and evidence criteria pass."
+    elif by_key["precision"] == "pass" and by_key["drift"] == "pass" and by_key["attribution"] == "pass":
+        verdict = ("Physically plausible as a computing primitive in this model; readout cost "
+                   "remains the open problem.")
+    elif by_key["precision"] == "pass":
+        verdict = ("Precise when calibrated, but not robust: feasibility depends on solving "
+                   "drift (recalibration or reference channel) and readout cost.")
+    else:
+        verdict = "Not feasible in this environment: precision target not reached."
+
+    return {
+        "verdict": verdict,
+        "criteria": [c.to_dict() for c in criteria],
+        "evidence": {
+            "evaluations": n,
+            "generations": len(generations),
+            "best": best,
+        },
+        "caveat": "Idealised simulation: instantaneous, lossless point medium; no dispersion, "
+                  "phase matching or fabrication variance. Not experimental evidence.",
+    }

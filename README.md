@@ -27,6 +27,8 @@ src/storagexx/
     verification.py   #   error statistics, decoder linearity check
   experiments/
     exp001_multiplication.py
+  discovery/          # Self-training search: space, evaluation, evolution, SQLite store, feasibility
+  web/                # Discovery site: FastAPI backend + static dashboard
 tests/
 ```
 
@@ -120,6 +122,47 @@ with no dispersion or phase matching. There is no advantage over digital hardwar
 decoder spends about 1000 multiply-accumulates to read out one product. This experiment
 validates the method (encode → physics → linear readout → independent verification, with
 controls), not an efficient multiplier.
+
+## Discovery site: self-training feasibility assessment
+
+```powershell
+python -m storagexx.web
+```
+
+Open http://127.0.0.1:8000. Training starts automatically and continues until paused. Restart
+the server and it resumes from the database.
+
+**What trains.** An elitist evolutionary search (`storagexx/discovery/`) evolves the settings
+an experimenter controls: carrier frequencies, drive amplitude, readout window and ADC bits.
+The environment stays fixed and is not optimised: linear background χ1, computing
+nonlinearity χ2, parasitic χ3, detector noise and χ2 drift. Every candidate runs the
+Experiment 001 pipeline four times: nominal, ±drift without recalibration, and a null control
+with χ2 removed. Fitness is `effective bits − 0.5·log2(latency) − 0.1·log2(energy)`, with
+weights adjustable per run.
+
+**Guarding against the optimiser doing the computation.** The decoder stays linear and every
+candidate carries its own null control. Any candidate whose readout still finds `a·b` without
+the χ2 medium is rejected and shows up in the data.
+
+**Data.** Every evaluation and generation goes into `runs/discovery.sqlite` (append-only, one
+row per configuration). You can export it from the site as CSV or JSON, with the feasibility
+report included.
+
+**Feasibility criteria** (thresholds in `storagexx/discovery/feasibility.py`): precision
+≥ 8 bits, ≥ 6 bits under drift, null controls pass, readout cost vs a digital multiply, no
+mixing collisions, convergence, and ≥ 200 evaluations. With the default environment, early
+runs find about 12 bits calibrated. Drift-robust precision stays at about 5 bits whatever the
+configuration, because a 5% χ2 gain error cannot be designed out, only recalibrated away.
+Readout cost fails as modelled.
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/status` | trainer state, current run, best configuration |
+| `POST /api/trainer/start` · `/stop` | resume / pause training |
+| `GET /api/runs` · `POST /api/runs` | list runs / start a new run with environment and weights |
+| `GET /api/generations` · `/api/evaluations` · `/api/pareto` | raw data (`run_id`, `limit`, `order`) |
+| `GET /api/feasibility` | criteria, verdict, evidence |
+| `GET /api/export.csv` · `/api/export.json` | full run export |
 
 ## Roadmap
 

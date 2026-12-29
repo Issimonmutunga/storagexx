@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "storagexx-discovery",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "storagexx.web", "--port", "8000"],
+      "port": 8000
+    }
+  ]
+}
