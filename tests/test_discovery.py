@@ -115,3 +115,36 @@ def test_assessment_is_pending_until_enough_evidence(tmp_path):
 
 def test_assessment_empty():
     assert assess([], [])["criteria"] == []
+
+
+# --- reference channel -------------------------------------------------------------------
+
+
+def test_reference_candidates_satisfy_constraints():
+    rng = np.random.default_rng(3)
+    for _ in range(300):
+        c = mutate(random_candidate(rng), rng)
+        assert _valid(c)
+        assert len({c.f1, c.f2, c.fr1, c.fr2}) == 4
+        assert c.fr1 + c.fr2 != c.f1 + c.f2
+        assert float((c.fr1 + c.fr2) * c.duration).is_integer()
+
+
+def test_candidate_from_old_dict_defaults_to_no_reference():
+    c = Candidate.from_dict({"f1": 30, "f2": 42, "duration": 1.0, "drive": 1.0, "adc_bits": 12})
+    assert c.use_reference is False
+
+
+def test_reference_lifts_drift_robust_precision():
+    plain = evaluate(Candidate(30, 42, 1.0, 2.0, 14), FAST, Weights())
+    ref = evaluate(Candidate(30, 42, 1.0, 2.0, 14, True, 47, 59, 2.0), FAST, Weights())
+    assert ref.collisions == 0 and ref.null_control_ok
+    assert plain.drift_bits < 6 < ref.drift_bits
+    assert ref.decoder_macs > plain.decoder_macs and ref.energy > plain.energy
+
+
+def test_drift_weight_selects_worst_case_precision():
+    from storagexx.discovery.evaluate import fitness
+
+    assert fitness(12, 5, 1, 1, Weights(drift=1.0)) == pytest.approx(5)
+    assert fitness(12, 5, 1, 1, Weights(drift=0.0)) == pytest.approx(12)

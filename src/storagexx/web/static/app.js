@@ -137,7 +137,7 @@ function renderLearning() {
 // ---------- precision vs energy (scatter) -----------------------------------------------
 
 function configTip(e, title) {
-  return `<b>${esc(title)}</b>${row("Carriers", `${e.f1} + ${e.f2} Hz`)}${row("Drive", fmt(e.drive, 3))}${row("Window", `${e.duration} s`)}${row("ADC", `${e.adc_bits} bits`)}${row("Effective bits", fmt(e.effective_bits, 2))}${row("Bits under drift", fmt(e.drift_bits, 2))}${row("Energy", fmtSci(e.energy))}${row("Fitness", fmt(e.fitness, 3))}`;
+  return `<b>${esc(title)}</b>${row("Carriers", `${e.f1} + ${e.f2} Hz`)}${row("Drive", fmt(e.drive, 3))}${row("Window", `${e.duration} s`)}${row("ADC", `${e.adc_bits} bits`)}${row("Reference", e.use_reference ? `${e.fr1} + ${e.fr2} Hz` : "none")}${row("Effective bits", fmt(e.effective_bits, 2))}${row("Bits under drift", fmt(e.drift_bits, 2))}${row("Energy", fmtSci(e.energy))}${row("Fitness", fmt(e.fitness, 3))}`;
 }
 
 function renderScatter() {
@@ -225,6 +225,7 @@ function renderStatus() {
   $("best").innerHTML = b ? [
     ["Carrier frequencies", `${b.f1} Hz + ${b.f2} Hz (readout at ${b.f1 + b.f2} Hz)`],
     ["Drive amplitude", fmt(b.drive, 3)],
+    ["Reference channel", b.use_reference ? `${b.fr1} + ${b.fr2} Hz (strength ${fmt(b.ref_drive, 3)})` : "none"],
     ["Readout window", `${b.duration} s (${fmtInt(b.decoder_macs)} MACs)`],
     ["ADC resolution", `${b.adc_bits} bits`],
     ["Effective precision", `${fmt(b.effective_bits, 2)} bits (RMSE ${fmtSci(b.rmse)})`],
@@ -238,8 +239,8 @@ function renderStatus() {
 
 async function renderTop() {
   const top = await api("/api/evaluations?limit=15");
-  const head = `<thead><tr><th class="num">#</th><th>Carriers (Hz)</th><th class="num">Drive</th><th class="num">Window (s)</th><th class="num">ADC</th><th class="num">Bits</th><th class="num">Drift bits</th><th class="num">Energy</th><th class="num">Fitness</th><th class="num">Gen</th></tr></thead>`;
-  const rows = top.map((e, i) => `<tr><td class="num">${i + 1}</td><td>${e.f1} + ${e.f2}</td><td class="num">${fmt(e.drive, 3)}</td><td class="num">${e.duration}</td><td class="num">${e.adc_bits}</td><td class="num">${fmt(e.effective_bits, 2)}</td><td class="num">${fmt(e.drift_bits, 2)}</td><td class="num">${fmtSci(e.energy)}</td><td class="num">${fmt(e.fitness, 3)}</td><td class="num">${e.generation}</td></tr>`).join("");
+  const head = `<thead><tr><th class="num">#</th><th>Carriers (Hz)</th><th class="num">Drive</th><th class="num">Window (s)</th><th class="num">ADC</th><th>Reference</th><th class="num">Bits</th><th class="num">Drift bits</th><th class="num">Energy</th><th class="num">Fitness</th><th class="num">Gen</th></tr></thead>`;
+  const rows = top.map((e, i) => `<tr><td class="num">${i + 1}</td><td>${e.f1} + ${e.f2}</td><td class="num">${fmt(e.drive, 3)}</td><td class="num">${e.duration}</td><td class="num">${e.adc_bits}</td><td>${e.use_reference ? `${e.fr1} + ${e.fr2}` : "—"}</td><td class="num">${fmt(e.effective_bits, 2)}</td><td class="num">${fmt(e.drift_bits, 2)}</td><td class="num">${fmtSci(e.energy)}</td><td class="num">${fmt(e.fitness, 3)}</td><td class="num">${e.generation}</td></tr>`).join("");
   $("top-table").innerHTML = head + `<tbody>${rows}</tbody>`;
 }
 

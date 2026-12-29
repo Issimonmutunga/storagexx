@@ -4,7 +4,7 @@ const SVG = "http://www.w3.org/2000/svg";
 const $ = (id) => document.getElementById(id);
 const tooltip = $("tooltip");
 const DEFAULT_ENV = { chi1: 1.0, chi2: 0.2, chi3: 0.05, noise_std: 0.02, drift: 0.05 };
-const DEFAULT_WEIGHTS = { latency: 0.5, energy: 0.1, drift: 0.0 };
+const DEFAULT_WEIGHTS = { latency: 0.5, energy: 0.1, drift: 1.0 };
 
 const state = {
   tab: "reference",
@@ -186,8 +186,10 @@ function renderLearning(d) {
   $("learning-table").innerHTML = `<table class="data"><thead><tr><th class="num">Round</th><th class="num">Best score</th><th class="num">Typical</th><th class="num">Best bits</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
+const refText = (e) => (e.use_reference ? `${e.fr1} + ${e.fr2} Hz, strength ${fmt(e.ref_drive, 2)}` : "none");
+
 function setupTip(e, title) {
-  return `<b>${esc(title)}</b>${row("Waves", `${e.f1} Hz + ${e.f2} Hz`)}${row("Wave strength", fmt(e.drive, 2))}${row("Listening time", `${e.duration} s`)}${row("Detector", `${e.adc_bits} bits`)}${row("Precision", `${fmt(e.effective_bits, 2)} bits`)}${row("If material drifts", `${fmt(e.drift_bits, 2)} bits`)}${row("Energy", fmtSci(e.energy))}`;
+  return `<b>${esc(title)}</b>${row("Waves", `${e.f1} Hz + ${e.f2} Hz`)}${row("Reference pair", refText(e))}${row("Wave strength", fmt(e.drive, 2))}${row("Listening time", `${e.duration} s`)}${row("Detector", `${e.adc_bits} bits`)}${row("Precision", `${fmt(e.effective_bits, 2)} bits`)}${row("If material drifts", `${fmt(e.drift_bits, 2)} bits`)}${row("Energy", fmtSci(e.energy))}`;
 }
 
 function renderScatter(d) {
@@ -275,13 +277,14 @@ function renderSummary(d) {
   $("t-gens").textContent = d.generations.length ? `over ${fmtInt(d.generations.length)} rounds` : "";
   $("t-bits").textContent = evals.length ? fmt(Math.max(...evals.map((e) => e.effective_bits)), 1) : "—";
   $("t-drift").textContent = evals.length ? fmt(Math.max(...evals.map((e) => e.drift_bits)), 1) : "—";
-  $("t-drift-note").textContent = `bits at ±${Math.round((d.env?.drift ?? 0.05) * 100)}% drift, no recalibration`;
+  $("t-drift-note").textContent = `bits at ±${Math.round((d.env?.drift ?? 0.05) * 100)}% drift, no recalibration (reference channel allowed)`;
   $("t-macs").textContent = crit.readout ? fmtInt(parseInt(crit.readout.value, 10)) : best ? fmtInt(best.decoder_macs) : "—";
 
   if (best) {
     const levels = Math.round(Math.pow(2, best.effective_bits));
-    $("best-sentence").innerHTML = `Send waves at <b>${best.f1} Hz</b> and <b>${best.f2} Hz</b> with strength <b>${fmt(best.drive, 2)}</b>, then listen at <b>${best.f1 + best.f2} Hz</b> for <b>${best.duration} s</b> with a <b>${best.adc_bits}-bit</b> detector. Answers come out good to <b>${fmt(best.effective_bits, 1)} bits</b>, about 1 part in ${fmtInt(levels)}.`;
+    $("best-sentence").innerHTML = `Send waves at <b>${best.f1} Hz</b> and <b>${best.f2} Hz</b> with strength <b>${fmt(best.drive, 2)}</b>, then listen at <b>${best.f1 + best.f2} Hz</b> for <b>${best.duration} s</b> with a <b>${best.adc_bits}-bit</b> detector.${best.use_reference ? ` Alongside the data, send a known <b>reference pair</b> at <b>${best.fr1} Hz</b> and <b>${best.fr2} Hz</b>; dividing by its product at ${best.fr1 + best.fr2} Hz cancels drift in the material.` : ""} Answers come out good to <b>${fmt(best.effective_bits, 1)} bits</b>, about 1 part in ${fmtInt(levels)}.`;
     $("best-kv").innerHTML = [
+      ["Reference channel", best.use_reference ? `yes (${best.fr1} + ${best.fr2} Hz)` : "no"],
       ["Typical error", fmtSci(best.rmse)],
       ["If the material drifts", `${fmt(best.drift_bits, 1)} bits`],
       ["Energy per answer", fmtSci(best.energy)],
@@ -299,8 +302,8 @@ function renderSummary(d) {
     return `<article class="crit" title="${esc(c.finding)}"><div class="crit-head"><h3>${esc(title)}</h3><span class="status ${esc(c.status)}">${ICONS[c.status]?.() ?? ""}${STATUS_LABEL[c.status] ?? esc(c.status)}</span></div><p>${esc(plain)}</p><div class="measure">Measured <b>${esc(c.value)}</b> · pass mark ${esc(c.threshold)}</div></article>`;
   }).join("") || `<p class="muted">The scorecard appears once there is data.</p>`;
 
-  const head = `<thead><tr><th class="num">#</th><th>Waves (Hz)</th><th class="num">Strength</th><th class="num">Listen (s)</th><th class="num">Detector bits</th><th class="num">Precision</th><th class="num">If drifting</th><th class="num">Energy</th><th class="num">Score</th></tr></thead>`;
-  $("top-table").innerHTML = head + `<tbody>${d.top.map((e, i) => `<tr><td class="num">${i + 1}</td><td>${e.f1} + ${e.f2}</td><td class="num">${fmt(e.drive, 2)}</td><td class="num">${e.duration}</td><td class="num">${e.adc_bits}</td><td class="num">${fmt(e.effective_bits, 2)}</td><td class="num">${fmt(e.drift_bits, 2)}</td><td class="num">${fmtSci(e.energy)}</td><td class="num">${fmt(e.fitness, 3)}</td></tr>`).join("")}</tbody>`;
+  const head = `<thead><tr><th class="num">#</th><th>Waves (Hz)</th><th class="num">Strength</th><th class="num">Listen (s)</th><th class="num">Detector bits</th><th>Reference</th><th class="num">Precision</th><th class="num">If drifting</th><th class="num">Energy</th><th class="num">Score</th></tr></thead>`;
+  $("top-table").innerHTML = head + `<tbody>${d.top.map((e, i) => `<tr><td class="num">${i + 1}</td><td>${e.f1} + ${e.f2}</td><td class="num">${fmt(e.drive, 2)}</td><td class="num">${e.duration}</td><td class="num">${e.adc_bits}</td><td>${e.use_reference ? `${e.fr1} + ${e.fr2}` : "—"}</td><td class="num">${fmt(e.effective_bits, 2)}</td><td class="num">${fmt(e.drift_bits, 2)}</td><td class="num">${fmtSci(e.energy)}</td><td class="num">${fmt(e.fitness, 3)}</td></tr>`).join("")}</tbody>`;
 }
 
 function render() {
@@ -389,7 +392,7 @@ async function resetLive(env = state.live.env, weights = state.live.weights) {
 
 // ---------- downloads -------------------------------------------------------------------
 
-const COLUMNS = ["id", "generation", "f1", "f2", "duration", "drive", "adc_bits", "effective_bits", "drift_bits", "rmse", "latency", "energy", "decoder_macs", "collisions", "null_ratio", "null_control_ok", "fitness"];
+const COLUMNS = ["id", "generation", "f1", "f2", "duration", "drive", "adc_bits", "use_reference", "fr1", "fr2", "ref_drive", "effective_bits", "drift_bits", "rmse", "latency", "energy", "decoder_macs", "collisions", "null_ratio", "null_control_ok", "fitness"];
 function download(name, text, type) {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([text], { type }));

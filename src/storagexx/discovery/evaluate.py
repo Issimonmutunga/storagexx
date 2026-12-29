@@ -21,7 +21,6 @@ import numpy as np
 
 from storagexx.discovery.space import Candidate
 from storagexx.experiments.exp001_multiplication import Exp001Config, run
-from storagexx.interpretation import AmplitudeEncoding
 
 
 @dataclass(frozen=True)
@@ -47,11 +46,18 @@ class Environment:
 
 @dataclass(frozen=True)
 class Weights:
-    """Scalarised fitness: ``bits - latency * log2(duration) - energy * log2(energy)``."""
+    """Scalarised fitness::
+
+        (1 - drift) * bits + drift * min(bits, drift_bits)
+            - latency * log2(duration) - energy * log2(energy)
+
+    ``drift = 0`` optimises freshly calibrated precision; ``drift = 1`` (default) optimises the
+    worst case under chi2 drift, i.e. the precision a deployed device could rely on.
+    """
 
     latency: float = 0.5
     energy: float = 0.1
-    drift: float = 0.0  # weight on drift-robust bits (0 = report only)
+    drift: float = 1.0
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -89,9 +95,10 @@ def _bits(x: float) -> float:
 
 
 def fitness(bits: float, drift_bits: float, latency: float, energy: float, w: Weights) -> float:
+    robust = min(bits, drift_bits)
     return (
-        bits
-        + w.drift * drift_bits
+        (1.0 - w.drift) * bits
+        + w.drift * robust
         - w.latency * math.log2(latency)
         - w.energy * math.log2(max(energy, 1e-12))
     )
@@ -111,6 +118,8 @@ def evaluate(c: Candidate, env: Environment, weights: Weights) -> Evaluation:
         n_trials=env.n_trials,
         seed=env.seed,
     )
+    if c.use_reference:
+        base = replace(base, ref_f1=float(c.fr1), ref_f2=float(c.fr2), ref_amp=c.ref_drive)
     nominal = run(base)
     drift_runs = [
         run(replace(base, chi=(env.chi1, env.chi2 * (1 + s * env.drift), env.chi3)))
@@ -129,7 +138,7 @@ def evaluate(c: Candidate, env: Environment, weights: Weights) -> Evaluation:
     bits = _bits(nominal.stats.effective_bits)
     drift_bits = min(_bits(d.stats.effective_bits) for d in drift_runs)
     energy = nominal.mean_input_power * c.duration
-    collisions = len(AmplitudeEncoding(float(c.f1), float(c.f2)).collisions())
+    collisions = len(base.encoding.collisions())
     ok = null_ratio > 0.9  # decoded ~nothing without the chi2 medium
     fit = fitness(bits, drift_bits, c.duration, energy, weights) if ok else -1e9
     return Evaluation(
@@ -144,4 +153,5 @@ def evaluate(c: Candidate, env: Environment, weights: Weights) -> Evaluation:
         null_ratio=null_ratio,
         null_control_ok=ok,
         fitness=fit,
+        extra={"use_reference": c.use_reference},
     )

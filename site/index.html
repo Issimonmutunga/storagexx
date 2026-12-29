@@ -61,6 +61,7 @@
         <p>Every answer is compared with real multiplication. A control run with the nonlinearity switched off must fail.</p>
       </li>
     </ol>
+    <p class="note"><b>Drift fix: a reference channel.</b> Real materials drift, which throws off a one-time calibration. A setup can also send a <i>known</i> pair of waves through the same material at the same time. The detector divides the answer by that pair's product, so any drift cancels out. It costs extra waves, energy and readout work, and the search decides whether that's worth it.</p>
     <p class="note">The search then tries thousands of setups (frequencies, wave strength, listening time, detector resolution) in a noisy, drifting material, keeps the best and breeds new ones. That's what "trains itself" means here.</p>
   </section>
 
@@ -100,7 +101,7 @@
             <legend>Search priorities</legend>
             <label>Penalty for slow readout <input name="latency" type="number" step="0.1" value="0.5"></label>
             <label>Penalty for energy use <input name="energy" type="number" step="0.05" value="0.1"></label>
-            <label>Reward for drift robustness <input name="w_drift" type="number" step="0.1" value="0"></label>
+            <label>Drift robustness (0 = ignore, 1 = optimise worst case) <input name="w_drift" type="number" step="0.1" min="0" max="1" value="1"></label>
           </fieldset>
           <p class="muted small">Applying these starts a fresh run and replaces your saved progress.</p>
           <button class="btn" type="submit">Apply and restart</button>

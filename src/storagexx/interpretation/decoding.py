@@ -66,3 +66,41 @@ class LockInDecoder:
     @property
     def multiply_accumulates(self) -> int:
         return self.n_samples + 1
+
+
+@dataclass
+class RatiometricDecoder:
+    """Drift-cancelling readout: data product divided by a simultaneous reference product.
+
+    ``decode(s) = ref_product * data.raw(s) / ref.raw(s)``
+
+    Both lock-ins read the same measured signal. The reference pair is known (its product is
+    ``ref_product``) and passes through the same medium at the same time, so a change in the
+    medium's chi2 gain scales numerator and denominator alike and cancels. No separate
+    calibration is needed.
+
+    **Why this still cannot multiply on its own.** The numerator is the linear lock-in
+    functional of :class:`LockInDecoder`. The denominator depends only on the known reference
+    pair, not on ``a`` or ``b`` (when the carriers are collision-free), so for given physics it
+    is a constant gain. A medium without chi2 gives a denominator of ~0, and the decoder then
+    returns 0 rather than amplifying noise.
+
+    Assumption: chi2 drifts equally at the data and reference frequencies (no dispersion).
+
+    Cost: two lock-ins (``2N`` multiply-accumulates) plus one multiply and one divide.
+    """
+
+    data: LockInDecoder
+    ref: LockInDecoder
+    ref_product: float
+    min_ref_fraction: float = 1e-6  # |ref raw| below this x ref_product counts as "no medium"
+
+    def decode(self, signal: ArrayLike) -> float:
+        r = self.ref.raw(signal)
+        if abs(r) <= self.min_ref_fraction * abs(self.ref_product):
+            return 0.0
+        return self.ref_product * self.data.raw(signal) / r
+
+    @property
+    def multiply_accumulates(self) -> int:
+        return self.data.n_samples + self.ref.n_samples + 2

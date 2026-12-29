@@ -43,6 +43,7 @@ from storagexx.interpretation import (
     AmplitudeEncoding,
     ErrorStats,
     LockInDecoder,
+    RatiometricDecoder,
     error_stats,
     is_linear,
 )
@@ -65,6 +66,11 @@ class Exp001Config:
     input_range: float = 1.0
     n_trials: int = 200
     seed: int = 0
+    # Reference channel: a known pair (ref_amp, ref_amp) sent alongside the data. When set,
+    # readout is ratiometric and needs no separate calibration (calibration_chi is ignored).
+    ref_f1: float | None = None
+    ref_f2: float | None = None
+    ref_amp: float = 1.0
 
     @property
     def n_samples(self) -> int:
@@ -72,7 +78,11 @@ class Exp001Config:
 
     @property
     def encoding(self) -> AmplitudeEncoding:
-        return AmplitudeEncoding(self.f1, self.f2)
+        return AmplitudeEncoding(self.f1, self.f2, self.ref_f1, self.ref_f2, self.ref_amp)
+
+    @property
+    def has_reference(self) -> bool:
+        return self.ref_f1 is not None
 
 
 @dataclass(frozen=True)
@@ -102,6 +112,8 @@ def _time(cfg: Exp001Config) -> np.ndarray:
 def adc_full_scale(cfg: Exp001Config) -> float:
     """ADC range covering the largest possible ``|P|`` for inputs in range, plus noise headroom."""
     e_max = 2.0 * cfg.input_range  # |a cos + b cos| <= |a| + |b|
+    if cfg.has_reference:
+        e_max += 2.0 * abs(cfg.ref_amp)
     p_max = sum(abs(c) * e_max ** (k + 1) for k, c in enumerate(cfg.chi))
     return p_max + 4.0 * cfg.noise_std
 
@@ -130,9 +142,22 @@ def measure(
     return p
 
 
-def make_decoder(cfg: Exp001Config, rng: np.random.Generator) -> LockInDecoder:
-    """Build the lock-in decoder and calibrate it with one known pair ``(r, r)``."""
-    dec = LockInDecoder(cfg.encoding.sum_frequency, cfg.dt, cfg.n_samples)
+def make_decoder(
+    cfg: Exp001Config, rng: np.random.Generator
+) -> LockInDecoder | RatiometricDecoder:
+    """Build the decoder.
+
+    Without a reference: a lock-in calibrated once with a known pair ``(r, r)``.
+    With a reference: a ratiometric decoder that divides by the simultaneous reference product.
+    """
+    enc = cfg.encoding
+    if cfg.has_reference:
+        return RatiometricDecoder(
+            data=LockInDecoder(enc.sum_frequency, cfg.dt, cfg.n_samples),
+            ref=LockInDecoder(enc.ref_sum_frequency, cfg.dt, cfg.n_samples),
+            ref_product=cfg.ref_amp**2,
+        )
+    dec = LockInDecoder(enc.sum_frequency, cfg.dt, cfg.n_samples)
     r = cfg.input_range
     cal_chi = cfg.calibration_chi if cfg.calibration_chi is not None else cfg.chi
     try:
@@ -155,7 +180,8 @@ def run(cfg: Exp001Config) -> Exp001Result:
     t = _time(cfg)
     power = float(np.mean([np.mean(superpose(cfg.encoding.encode(ai, bi), t) ** 2)
                            for ai, bi in zip(a, b, strict=True)]))
-    predicted = abs(dec.scale) * cfg.noise_std * math.sqrt(2.0 / cfg.n_samples)
+    gain = _effective_gain(dec, cfg, rng)
+    predicted = abs(gain) * cfg.noise_std * math.sqrt(2.0 / cfg.n_samples)
     return Exp001Result(
         config=cfg,
         stats=stats,
@@ -163,11 +189,23 @@ def run(cfg: Exp001Config) -> Exp001Result:
         mean_input_power=power,
         latency=cfg.duration,
         decoder_macs=dec.multiply_accumulates,
-        calibration_scale=dec.scale,
+        calibration_scale=gain,
     )
 
 
+def _effective_gain(
+    dec: LockInDecoder | RatiometricDecoder, cfg: Exp001Config, rng: np.random.Generator
+) -> float:
+    """Factor from raw lock-in units to output units (for the noise prediction)."""
+    if isinstance(dec, LockInDecoder):
+        return dec.scale
+    r = dec.ref.raw(measure(0.0, 0.0, cfg, rng, ideal=True))
+    return 0.0 if r == 0 else dec.ref_product / r
+
+
 # --- sweeps -------------------------------------------------------------------------------
+
+REFERENCE = {"ref_f1": 47.0, "ref_f2": 59.0, "ref_amp": 1.0}  # collision-free with 30/42 Hz
 
 
 def sweep(base: Exp001Config, name: str, values: list[Any], **fixed: Any) -> list[Exp001Result]:
@@ -189,6 +227,11 @@ def run_all(base: Exp001Config) -> dict[str, list[Exp001Result]]:
                         calibration_chi=nominal))
             for d in drift
         ],
+        "chi2_drift_with_reference": [
+            run(replace(base, chi=(nominal[0], nominal[1] * (1 + d), *nominal[2:]),
+                        calibration_chi=nominal, **REFERENCE))
+            for d in drift
+        ],
         "chi3_contamination": sweep(
             base, "chi", [(0.0, 1.0, c) for c in (0.0, 0.1, 0.5, 1.0)]
         ),
@@ -206,6 +249,10 @@ _SWEEP_PARAM = {
     "latency": ("duration", lambda r: f"{r.config.duration:g}"),
     "chi2_drift": (
         "chi2 / chi2_cal",
+        lambda r: f"{r.config.chi[1] / r.config.calibration_chi[1]:.2f}",
+    ),
+    "chi2_drift_with_reference": (
+        "chi2 / chi2_cal (reference at 47+59 Hz)",
         lambda r: f"{r.config.chi[1] / r.config.calibration_chi[1]:.2f}",
     ),
     "chi3_contamination": ("chi3", lambda r: f"{r.config.chi[2]:g}"),

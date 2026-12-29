@@ -105,6 +105,7 @@ decoder output nothing, and the error equals the product itself.
 | ADC 6 / 8 / 12 bits (σ = 10⁻³) | 8.8×10⁻³ / 1.3×10⁻³ / 5.3×10⁻⁵ | 6.0 / 8.8 / 13.4 |
 | Window 0.25 s → 4 s (σ = 0.1) | 8.9×10⁻³ → 2.2×10⁻³ | 6.0 → 8.0 |
 | χ2 drift ±5% / ±20% after calibration | 1.6×10⁻² / 6.4×10⁻² | 5.2 / 3.2 |
+| **Same drift, with a reference channel** (47 + 59 Hz) | 3×10⁻¹⁵ at every drift | float64 limit |
 | χ3 up to 1.0, carriers 30/42 Hz | 3×10⁻¹⁶ | unaffected |
 | χ3 = 0.1 / 0.5, carriers 30/60 Hz (3·f1 = f1+f2) | 3.9×10⁻² / 0.14 | 3.9 / 2.0 |
 
@@ -113,7 +114,14 @@ decoder output nothing, and the error equals the product itself.
 - Noise error matches the lock-in prediction `σ·√(2/N)/χ2` to within a few percent. Precision
   grows as √(window length): each extra bit costs about 4× the latency.
 - Uncorrected gain drift in χ2 is the main source of error. A 5% drift limits the result to
-  about 5 bits, so a real device needs continuous recalibration or a reference channel.
+  about 5 bits.
+- **A reference channel removes it.** A known pair `(r, r)` rides on two more carriers in the
+  same field, so the medium mixes it with whatever χ2 it has at that moment.
+  `RatiometricDecoder` divides the data product by the reference product, which cancels any
+  χ2 drift. It costs two extra carriers (more energy and more mixing products to avoid) and a
+  second lock-in (2N instead of N multiply-accumulates). The data path stays linear, and the
+  null control still fails with χ2 removed. This assumes χ2 drifts equally at the data and
+  reference frequencies (no dispersion).
 - Choosing the encoding is part of the computation. Carriers whose mixing products collide
   with `f1 + f2` corrupt the result. `AmplitudeEncoding.collisions()` checks for this.
 
@@ -153,8 +161,12 @@ an experimenter controls: carrier frequencies, drive amplitude, readout window a
 The environment stays fixed and is not optimised: linear background χ1, computing
 nonlinearity χ2, parasitic χ3, detector noise and χ2 drift. Every candidate runs the
 Experiment 001 pipeline four times: nominal, ±drift without recalibration, and a null control
-with χ2 removed. Fitness is `effective bits − 0.5·log2(latency) − 0.1·log2(energy)`, with
-weights adjustable per run.
+with χ2 removed. Each candidate can also switch on a **reference channel** (two extra carriers
+and a reference strength are genes too), and the search decides whether it pays off. Fitness is
+`worst-case bits − 0.5·log2(latency) − 0.1·log2(energy)`, where worst-case bits is the lower
+of calibrated and ±drift precision. The drift weight (0–1) trades worst-case against freshly
+calibrated precision, and all weights are adjustable per run. Headless runs:
+`python scripts/run_discovery.py --generations 400`.
 
 **Guarding against the optimiser doing the computation.** The decoder stays linear and every
 candidate carries its own null control. Any candidate whose readout still finds `a·b` without
@@ -166,10 +178,22 @@ report included.
 
 **Feasibility criteria** (thresholds in `storagexx/discovery/feasibility.py`): precision
 ≥ 8 bits, ≥ 6 bits under drift, null controls pass, readout cost vs a digital multiply, no
-mixing collisions, convergence, and ≥ 200 evaluations. With the default environment, early
-runs find about 12 bits calibrated. Drift-robust precision stays at about 5 bits whatever the
-configuration, because a 5% χ2 gain error cannot be designed out, only recalibrated away.
-Readout cost fails as modelled.
+mixing collisions, convergence, and ≥ 200 evaluations.
+
+Results with the default environment (400 generations, 4,737 setups):
+
+| | Calibration only | With reference channel |
+|---|---|---|
+| Best precision | 12.3 bits | 12.1 bits |
+| Best precision under ±5% χ2 drift | 5.1 bits (fails ≥ 6) | **12.0 bits (passes)** |
+| Readout cost of best overall setup | 501 MACs | 1,002 MACs (two lock-ins, 0.5 s window) |
+
+The search converges on reference channels by itself: about 82% of sampled setups use one,
+and every top setup does. Without one, no configuration beats about 5 bits under drift,
+because a 5% gain error cannot be designed out. With one, drift stops being the limit. The
+verdict becomes *precise and drift-robust in this model*, with digital readout cost still
+failing as modelled. The result depends on the assumption that χ2 drifts equally at all
+frequencies; a dispersive medium would cancel only part of the drift.
 
 | Endpoint | Purpose |
 |---|---|
@@ -187,4 +211,4 @@ See [BLUEPRINT.md §11](BLUEPRINT.md#11-roadmap-first-six-months). Next up:
 - Run Experiment 001 through the coupled-mode network (resonant, dispersive medium)
 - Compare other encodings: phase, frequency/log, spatial modes (Experiment 01)
 - Meep-based 2D FDTD field engine alongside the coupled-mode model
-- CI running tests and lint on every push
+- Model frequency-dependent (dispersive) χ2 drift, which a reference channel can only partly cancel

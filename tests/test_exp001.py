@@ -124,3 +124,46 @@ def test_cli_writes_json(tmp_path, capsys):
     assert main(["--trials", "5", "--out", str(tmp_path)]) == 0
     assert list(tmp_path.glob("exp001-*.json"))
     assert "null_control_linear_medium" in capsys.readouterr().out
+
+
+# --- reference channel -------------------------------------------------------------------
+
+from storagexx.experiments.exp001_multiplication import REFERENCE  # noqa: E402
+
+
+def test_reference_carriers_are_collision_free_and_flagged_when_not():
+    assert AmplitudeEncoding(30.0, 42.0, 47.0, 59.0).collisions() == []
+    assert AmplitudeEncoding(30.0, 42.0, 50.0, 61.0).collisions()  # 2*61 - 50 = 72
+
+
+def test_reference_rejects_shared_readout_frequency():
+    with pytest.raises(ValueError):
+        AmplitudeEncoding(30.0, 42.0, 15.0, 57.0)  # 15 + 57 = 72 = 30 + 42
+
+
+@pytest.mark.parametrize("drift", [-0.2, 0.05, 0.2])
+def test_reference_channel_cancels_chi2_drift(drift):
+    nominal = BASE.chi
+    drifted = (0.0, nominal[1] * (1 + drift), 0.0)
+    without = run(replace(BASE, chi=drifted, calibration_chi=nominal))
+    with_ref = run(replace(BASE, chi=drifted, calibration_chi=nominal, **REFERENCE))
+    assert without.stats.rmse > 0.01
+    assert with_ref.stats.rmse < 1e-9
+
+
+def test_reference_null_control_still_fails_without_chi2():
+    res = run(replace(BASE, chi=(1.0, 0.0, 0.0), **REFERENCE))
+    assert res.stats.rmse == pytest.approx(1 / 3, rel=0.2)
+
+
+def test_reference_data_path_is_linear():
+    dec = make_decoder(replace(BASE, **REFERENCE), np.random.default_rng(0))
+    assert is_linear(dec.data.raw, BASE.n_samples, np.random.default_rng(0))
+    assert dec.multiply_accumulates == 2 * BASE.n_samples + 2
+
+
+def test_reference_noise_close_to_prediction():
+    cfg = replace(BASE, noise_std=0.05, n_trials=400, **REFERENCE)
+    res = run(cfg)
+    # Reference noise adds a little on top of the data-channel prediction.
+    assert res.predicted_noise_rmse <= res.stats.rmse < 1.5 * res.predicted_noise_rmse

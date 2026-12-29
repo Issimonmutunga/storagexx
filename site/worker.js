@@ -29,7 +29,7 @@ class Session:
 
     @staticmethod
     def _to_eval(r):
-        c = Candidate(int(r["f1"]), int(r["f2"]), float(r["duration"]), float(r["drive"]), int(r["adc_bits"]))
+        c = Candidate.from_dict(r)
         kw = {k: r[k] for k in FIELDS}
         kw["null_control_ok"] = bool(kw["null_control_ok"])
         return Evaluation(candidate=c, **kw)
@@ -41,6 +41,7 @@ class Session:
             row = dict(id=len(self.rows) + 1, generation=rec.generation, **e.candidate.to_dict())
             row.update({k: getattr(e, k) for k in FIELDS})
             row["null_control_ok"] = int(row["null_control_ok"])
+            row["use_reference"] = int(row["use_reference"])
             self.rows.append(row)
             new.append(row)
         best = max(self.search.population, key=lambda e: e.fitness)

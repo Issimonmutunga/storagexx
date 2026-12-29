@@ -33,7 +33,8 @@ CREATE TABLE IF NOT EXISTS evaluations (
     effective_bits REAL, drift_bits REAL, rmse REAL, latency REAL, energy REAL,
     decoder_macs INTEGER, collisions INTEGER, null_ratio REAL, null_control_ok INTEGER,
     fitness REAL,
-    payload TEXT NOT NULL
+    payload TEXT NOT NULL,
+    use_reference INTEGER DEFAULT 0, fr1 INTEGER, fr2 INTEGER, ref_drive REAL
 );
 CREATE INDEX IF NOT EXISTS ix_eval_run ON evaluations(run_id, fitness DESC);
 CREATE TABLE IF NOT EXISTS generations (
@@ -49,8 +50,16 @@ CREATE TABLE IF NOT EXISTS generations (
 EVAL_COLUMNS = [
     "id", "run_id", "generation", "created", "f1", "f2", "duration", "drive", "adc_bits",
     "effective_bits", "drift_bits", "rmse", "latency", "energy", "decoder_macs", "collisions",
-    "null_ratio", "null_control_ok", "fitness",
+    "null_ratio", "null_control_ok", "fitness", "use_reference", "fr1", "fr2", "ref_drive",
 ]
+
+# Columns added after the first release; older databases are migrated on open.
+MIGRATIONS = {
+    "use_reference": "INTEGER DEFAULT 0",
+    "fr1": "INTEGER",
+    "fr2": "INTEGER",
+    "ref_drive": "REAL",
+}
 
 
 def _now() -> str:
@@ -67,6 +76,11 @@ class Store:
         self._conn.row_factory = sqlite3.Row
         with self._lock:
             self._conn.executescript(SCHEMA)
+            have = {r[1] for r in self._conn.execute("PRAGMA table_info(evaluations)")}
+            for col, decl in MIGRATIONS.items():
+                if col not in have:
+                    self._conn.execute(f"ALTER TABLE evaluations ADD COLUMN {col} {decl}")
+            self._conn.commit()
 
     def close(self) -> None:
         self._conn.close()
@@ -89,13 +103,18 @@ class Store:
                 self._conn.execute(
                     "INSERT INTO evaluations (run_id, generation, created, f1, f2, duration, "
                     "drive, adc_bits, effective_bits, drift_bits, rmse, latency, energy, "
-                    "decoder_macs, collisions, null_ratio, null_control_ok, fitness, payload) "
-                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "decoder_macs, collisions, null_ratio, null_control_ok, fitness, payload, "
+                    "use_reference, fr1, fr2, ref_drive) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (
                         run_id, rec.generation, now, c.f1, c.f2, c.duration, c.drive,
                         c.adc_bits, e.effective_bits, e.drift_bits, e.rmse, e.latency,
                         e.energy, e.decoder_macs, e.collisions, e.null_ratio,
                         int(e.null_control_ok), e.fitness, json.dumps(e.to_dict()),
+                        int(c.use_reference),
+                        c.fr1 if c.use_reference else None,
+                        c.fr2 if c.use_reference else None,
+                        c.ref_drive if c.use_reference else None,
                     ),
                 )
             total = self._conn.execute(

@@ -79,11 +79,26 @@ def assess(evals: list[dict[str, Any]], generations: list[dict[str, Any]]) -> di
         f"{best_bits:.1f} bits", f">= {PRECISION_TARGET:g} bits",
         "Best effective resolution found with detector noise, ADC and parasitic nonlinearity.",
     ))
+    robust = max(evals, key=lambda e: e["drift_bits"])
+    with_ref = [e for e in evals if e.get("use_reference")]
+    without_ref = [e for e in evals if not e.get("use_reference")]
+    if robust.get("use_reference"):
+        best_plain = max((e["drift_bits"] for e in without_ref), default=float("nan"))
+        drift_finding = (
+            f"Worst-case bits when chi2 drifts. The most robust setup uses a reference channel "
+            f"(best without one: {best_plain:.1f} bits), at the cost of extra carriers and a "
+            f"second lock-in ({robust['decoder_macs']} MACs). Assumes chi2 drifts equally at "
+            "the data and reference frequencies."
+        )
+    elif with_ref:
+        drift_finding = ("Worst-case bits when chi2 drifts. Reference channels were tried but did "
+                         "not beat calibrated-only setups in this environment.")
+    else:
+        drift_finding = ("Worst-case bits when chi2 drifts after calibration. A shortfall means "
+                         "the hardware needs continuous recalibration or a reference channel.")
     criteria.append(Criterion(
         "drift", "Robustness to chi2 drift", _grade(best_drift, DRIFT_TARGET, DRIFT_PARTIAL),
-        f"{best_drift:.1f} bits", f">= {DRIFT_TARGET:g} bits",
-        "Worst-case bits when chi2 drifts after calibration. A shortfall means the hardware "
-        "needs continuous recalibration or a reference channel.",
+        f"{best_drift:.1f} bits", f">= {DRIFT_TARGET:g} bits", drift_finding,
     ))
     null_ok = all(e["null_control_ok"] for e in evals)
     criteria.append(Criterion(
@@ -128,8 +143,9 @@ def assess(evals: list[dict[str, Any]], generations: list[dict[str, Any]]) -> di
     if "pending" in (by_key["convergence"], by_key["evidence"]):
         verdict = "Provisional: keep training until convergence and evidence criteria pass."
     elif by_key["precision"] == "pass" and by_key["drift"] == "pass" and by_key["attribution"] == "pass":
-        verdict = ("Physically plausible as a computing primitive in this model; readout cost "
-                   "remains the open problem.")
+        ref_note = " with a reference channel" if robust.get("use_reference") else ""
+        verdict = (f"Precise and drift-robust{ref_note} in this model, so plausible as a "
+                   "computing primitive; digital readout cost remains the open problem.")
     elif by_key["precision"] == "pass":
         verdict = ("Precise when calibrated, but not robust: feasibility depends on solving "
                    "drift (recalibration or reference channel) and readout cost.")
@@ -145,5 +161,7 @@ def assess(evals: list[dict[str, Any]], generations: list[dict[str, Any]]) -> di
             "best": best,
         },
         "caveat": "Idealised simulation: instantaneous, lossless point medium; no dispersion, "
-                  "phase matching or fabrication variance. Not experimental evidence.",
+                  "phase matching or fabrication variance, and chi2 drift is assumed identical at "
+                  "every frequency (which is what lets a reference channel cancel it). Not "
+                  "experimental evidence.",
     }
