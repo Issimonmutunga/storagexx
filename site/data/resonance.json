@@ -246,45 +246,76 @@
   {
    "component": "position",
    "res_shift": 5.0,
-   "run_id": 21,
-   "evaluations": 1569,
-   "plain_drift_bits": 4.756143520850078,
-   "ref_drift_bits": 5.069515673003848,
-   "ref_share_top50": 0.0,
+   "seed": 2,
+   "run_id": 25,
+   "evaluations": 4239,
+   "plain_drift_bits": 4.869095430642693,
+   "ref_drift_bits": 8.917303423001725,
+   "ref_share_top50": 1.0,
    "best_ref": {
-    "f1": 143,
-    "f2": 36,
-    "fr1": 84,
-    "fr2": 103,
-    "duration": 4.0,
+    "f1": 160,
+    "f2": 23,
+    "fr1": 74,
+    "fr2": 110,
+    "duration": 2.0,
     "adc_bits": 16,
-    "effective_bits": 5.448212362575251,
-    "drift_bits": 5.069515673003848,
-    "decoder_macs": 8002,
-    "data_hz": 179,
-    "ref_hz": 187,
-    "spacing_hz": 8
+    "effective_bits": 10.390652019609401,
+    "drift_bits": 8.917303423001725,
+    "decoder_macs": 4002,
+    "data_hz": 183,
+    "ref_hz": 184,
+    "spacing_hz": 1
    },
    "best_plain": {
-    "f1": 130,
-    "f2": 68,
+    "f1": 141,
+    "f2": 13,
     "duration": 0.5,
-    "adc_bits": 8,
-    "effective_bits": 7.443900670843912,
-    "drift_bits": 4.756143520850078,
-    "data_hz": 198
+    "adc_bits": 15,
+    "effective_bits": 6.101344650685784,
+    "drift_bits": 4.869095430642693,
+    "data_hz": 154
    },
    "top_data_hz": [
-    198,
-    198,
-    198,
-    198,
-    198,
-    198,
-    198,
-    198,
-    198,
-    198
+    179,
+    179,
+    179,
+    179,
+    179,
+    179,
+    179,
+    183,
+    179,
+    179
+   ],
+   "generations": 300,
+   "seeds": [
+    {
+     "seed": 1,
+     "run_id": 24,
+     "plain_drift_bits": 4.892306220606042,
+     "ref_drift_bits": 8.586507309900723,
+     "ref_share_top50": 1.0,
+     "data_hz": 181,
+     "ref_hz": 182
+    },
+    {
+     "seed": 2,
+     "run_id": 25,
+     "plain_drift_bits": 4.869095430642693,
+     "ref_drift_bits": 8.917303423001725,
+     "ref_share_top50": 1.0,
+     "data_hz": 183,
+     "ref_hz": 184
+    },
+    {
+     "seed": 3,
+     "run_id": 26,
+     "plain_drift_bits": 4.873791062606443,
+     "ref_drift_bits": 4.873349000254155,
+     "ref_share_top50": 0.0,
+     "data_hz": 136,
+     "ref_hz": 129
+    }
    ]
   },
   {

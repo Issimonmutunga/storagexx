@@ -282,14 +282,18 @@ Each kind of drift on its own (severity 1):
 |---|---|---|---|
 | Width ±10% | 4.8 bits | 13.4 bits | 195 / 205 Hz |
 | Strength ±10% | 4.5 bits | 13.1 bits | 200 / 201 Hz |
-| Position ±5 Hz | 4.8 bits | 5.1 bits | 179 / 187 Hz |
+| Position ±5 Hz | 4.9 bits | 8.9 bits | 183 / 184 Hz |
 
 Width and strength drift scale both readouts almost equally, so a reference next to the data
-readout cancels them, even on a peak. In the position-only run the search did not find a
-working reference setup: it stayed near the 200 Hz peak, and none of its top 50 setups used a
-reference. The combined runs above do find off-peak setups at about 11 bits, so this run most
-likely stalled in a local optimum rather than showing that position drift cannot be
-cancelled. A longer or reseeded search should tell which.
+readout cancels them, even on a peak. Movement is harder. A first 120-round run stalled near
+the 200 Hz peak without ever using a reference (5.1 bits). Rerun for 300 rounds with three new
+seeds (`python scripts/resonance_study.py --only position --generations 300 --seeds 1 2 3`), two
+seeds found reference setups at 8.6 and 8.9 bits, both on the low side of the 200 Hz peak; the
+third stalled at 4.9 bits. So position drift can be cancelled, and the criterion passes, but the
+search is sensitive to where it starts. It is also not finding the best answer: the combined run
+at severity 1 found a setup at 11.4 bits reading out at 50 Hz, far from every peak. That setup
+copes with all three kinds of drift at once, so it would very likely do well against movement alone.
+Seeding searches from robust setups found in harder environments is the obvious fix.
 
 | Endpoint | Purpose |
 |---|---|
