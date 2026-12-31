@@ -44,6 +44,27 @@
    "fitness": 10.572649670726618
   },
   {
+   "f1": 100,
+   "f2": 130,
+   "duration": 0.5,
+   "drive": 4.0,
+   "adc_bits": 16,
+   "use_reference": 1,
+   "fr1": 90,
+   "fr2": 116,
+   "ref_drive": 3.3195842236729556,
+   "rmse": 0.007186008622534874,
+   "latency": 0.5,
+   "energy": 8.224810451191859,
+   "decoder_macs": 1002,
+   "collisions": 0,
+   "null_ratio": 14.882394067632916,
+   "effective_bits": 10.436377918860542,
+   "drift_bits": 10.366186040349506,
+   "fitness": 10.563503794215501,
+   "null_control_ok": 1
+  },
+  {
    "f1": 108,
    "f2": 122,
    "duration": 0.5,
@@ -535,6 +556,27 @@
    "use_reference": 1,
    "fr1": 90,
    "fr2": 122,
+   "ref_drive": 3.443681169488755,
+   "rmse": 0.007545455151089998,
+   "latency": 0.5,
+   "energy": 8.644460740708396,
+   "decoder_macs": 1002,
+   "collisions": 0,
+   "null_ratio": 17.91083163749589,
+   "effective_bits": 10.377444088750572,
+   "drift_bits": 10.303731070610171,
+   "fitness": 10.493804990849876,
+   "null_control_ok": 1
+  },
+  {
+   "f1": 100,
+   "f2": 130,
+   "duration": 0.5,
+   "drive": 4.0,
+   "adc_bits": 16,
+   "use_reference": 1,
+   "fr1": 90,
+   "fr2": 122,
    "ref_drive": 3.331244871366323,
    "effective_bits": 10.368556680155875,
    "drift_bits": 10.281998132501034,
@@ -546,6 +588,27 @@
    "null_ratio": 20.802554240871338,
    "null_control_ok": 1,
    "fitness": 10.478631079912667
+  },
+  {
+   "f1": 100,
+   "f2": 130,
+   "duration": 0.5,
+   "drive": 4.0,
+   "adc_bits": 15,
+   "use_reference": 1,
+   "fr1": 88,
+   "fr2": 124,
+   "ref_drive": 3.4107267037346154,
+   "rmse": 0.007704705876033057,
+   "latency": 0.5,
+   "energy": 8.531519065946862,
+   "decoder_macs": 1002,
+   "collisions": 0,
+   "null_ratio": 15.582605940541383,
+   "effective_bits": 10.356792218159157,
+   "drift_bits": 10.270696651429855,
+   "fitness": 10.462684628273333,
+   "null_control_ok": 1
   }
  ],
  "best": {
@@ -599,12 +662,18 @@
    "fitness": 10.572649670726618,
    "drift_bits": 10.413797671528135,
    "by": "re-scored (held-out:101-103x200)"
+  },
+  {
+   "at": "2026-12-31T17:51:26+00:00",
+   "fitness": 10.572649670726618,
+   "drift_bits": 10.413797671528135,
+   "by": "device"
   }
  ],
  "totals": {
-  "sessions": 3,
-  "setups": 702,
-  "seconds": 68.12589999999851
+  "sessions": 4,
+  "setups": 1021,
+  "seconds": 161.52819999999554
  },
  "plans": [
   {
@@ -630,11 +699,19 @@
    "gained": 0.0,
    "setups": 282,
    "focusText": "30-160 Hz, 0.5/1 s, drive 2.50-4.00, 14-16 bits, with reference"
+  },
+  {
+   "at": "2026-12-31T17:51:26+00:00",
+   "by": "this device",
+   "rationale": "Stuck. Looking wider.",
+   "gained": 0.0,
+   "setups": 319,
+   "focusText": "28-160 Hz, 0.5/1/2 s, drive 2.00-4.00, 14-16 bits, with reference"
   }
  ],
  "shared": {
-  "rev": 4,
-  "updated": "2026-12-31T17:49:11+00:00"
+  "rev": 5,
+  "updated": "2026-12-31T17:51:26+00:00"
  },
  "scoring": "held-out:101-103x200"
 }
