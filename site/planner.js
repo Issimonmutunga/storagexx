@@ -1,8 +1,8 @@
-// onexx planner: the run file, the Groq planner and an on-device fallback.
+// onexx planner: the run file, an AI planner (the visitor's own provider and key) and an on-device fallback.
 //
 // The run file is plain text a person (or a language model) can read, followed by a JSON
 // block a machine can load. It carries a run from session to session and device to device.
-// Groq reads the text part and answers with a plan; the engine validates every field of the
+// The AI reads the text part and answers with a plan; the engine validates every field of the
 // plan (storagexx.discovery.plan.Plan) before running it, so a plan can steer the search but
 // never touch the physics, the scoring or this page.
 
@@ -11,8 +11,6 @@ export const LIMITS = {
 };
 
 const STATE_MARK = "---- machine-readable state (do not edit) ----";
-const GROQ = "https://api.groq.com/openai/v1";
-const PREFERRED_MODELS = ["llama-3.3-70b-versatile", "openai/gpt-oss-120b", "openai/gpt-oss-20b", "llama-3.1-8b-instant"];
 
 const f2 = (v) => Number(v).toFixed(2);
 
@@ -114,25 +112,116 @@ Reply with ONLY a JSON object:
 
 Strategy: build on the run file. Exploit near the best setups but change something that previous plans did not try. If the last plans gained nothing, explore a clearly different region. Keep the focus band at least 20 Hz wide.`;
 
-async function groqFetch(path, key, body) {
-  const resp = await fetch(GROQ + path, {
-    method: body ? "POST" : "GET",
-    headers: { Authorization: `Bearer ${key}`, ...(body ? { "Content-Type": "application/json" } : {}) },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  if (resp.status === 401 || resp.status === 403) throw Object.assign(new Error("Groq did not accept this key."), { code: "key" });
-  if (resp.status === 429) throw Object.assign(new Error("Groq's free tier is busy right now."), { code: "rate" });
+// ---------- AI providers ------------------------------------------------------------------------
+// Every provider below accepts calls straight from a browser (checked with CORS preflights), so a
+// visitor's key goes only from their device to their provider. Most speak the OpenAI chat API;
+// Anthropic and Gemini get small adapters.
+
+export const PROVIDERS = {
+  groq: { name: "Groq", kind: "openai", base: "https://api.groq.com/openai/v1", keys: "https://console.groq.com/keys",
+    prefer: ["llama-3.3-70b-versatile", "openai/gpt-oss-120b", "openai/gpt-oss-20b", "llama-3.1-8b-instant"] },
+  openai: { name: "OpenAI", kind: "openai", base: "https://api.openai.com/v1", keys: "https://platform.openai.com/api-keys",
+    prefer: ["gpt-5-mini", "gpt-4.1-mini", "gpt-4o-mini"], newParams: true },
+  anthropic: { name: "Anthropic", kind: "anthropic", base: "https://api.anthropic.com/v1", keys: "https://console.anthropic.com/settings/keys",
+    prefer: ["haiku", "sonnet"] },
+  gemini: { name: "Google Gemini", kind: "gemini", base: "https://generativelanguage.googleapis.com/v1beta", keys: "https://aistudio.google.com/apikey",
+    prefer: ["gemini-2.5-flash", "gemini-flash-latest", "flash"] },
+  xai: { name: "xAI Grok", kind: "openai", base: "https://api.x.ai/v1", keys: "https://console.x.ai",
+    prefer: ["grok-4-fast", "grok-3-mini", "grok-4", "grok"] },
+  openrouter: { name: "OpenRouter", kind: "openai", base: "https://openrouter.ai/api/v1", keys: "https://openrouter.ai/keys",
+    // Free models come and go; prefer large general ones, then any free one, then a cheap paid one.
+    prefer: ["~z-ai/glm-latest:free", "google/gemma-4-31b-it:free", "nvidia/nemotron-3-ultra", "llama-3.3-70b-instruct:free", "gpt-oss-120b:free", ":free", "openai/gpt-4o-mini"] },
+  mistral: { name: "Mistral", kind: "openai", base: "https://api.mistral.ai/v1", keys: "https://console.mistral.ai/api-keys",
+    prefer: ["mistral-small-latest", "mistral-large-latest"] },
+  deepseek: { name: "DeepSeek", kind: "openai", base: "https://api.deepseek.com", keys: "https://platform.deepseek.com/api_keys",
+    prefer: ["deepseek-chat"], noList: true },
+};
+
+// Guess the provider from a key's prefix. "sk-" alone is ambiguous (OpenAI, DeepSeek): OpenAI.
+export function detectProvider(key) {
+  const k = String(key || "").trim();
+  if (k.startsWith("gsk_")) return "groq";
+  if (k.startsWith("sk-ant-")) return "anthropic";
+  if (k.startsWith("sk-or-")) return "openrouter";
+  if (k.startsWith("xai-")) return "xai";
+  if (k.startsWith("AIza")) return "gemini";
+  if (k.startsWith("sk-")) return "openai";
+  return null;
+}
+
+function headersFor(p, key) {
+  if (p.kind === "anthropic") return { "x-api-key": key, "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" };
+  if (p.kind === "gemini") return { "x-goog-api-key": key };
+  return { Authorization: `Bearer ${key}` };
+}
+
+async function call(p, key, path, body) {
+  let resp;
+  try {
+    resp = await fetch(p.base + path, {
+      method: body ? "POST" : "GET",
+      headers: { ...headersFor(p, key), ...(body ? { "Content-Type": "application/json" } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch (err) {
+    throw Object.assign(new Error(`${p.name} could not be reached.`), { code: "net", cause: err });
+  }
+  if (resp.status === 401 || resp.status === 403) throw Object.assign(new Error(`${p.name} did not accept this key.`), { code: "key" });
+  if (resp.status === 429) throw Object.assign(new Error(`${p.name} is busy or out of quota.`), { code: "rate" });
   const data = await resp.json().catch(() => ({}));
-  if (!resp.ok) throw Object.assign(new Error(data?.error?.message || `Groq error ${resp.status}`), { code: "api", status: resp.status });
+  if (!resp.ok) throw Object.assign(new Error(data?.error?.message || `${p.name} error ${resp.status}`), { code: "api", status: resp.status });
   return data;
 }
 
-export async function pickModel(key, cached) {
+const pickFrom = (ids, prefer) => {
+  for (const want of prefer) {
+    const exact = ids.find((id) => id === want || id === `models/${want}`);
+    if (exact) return exact;
+  }
+  for (const want of prefer) {
+    const loose = ids.find((id) => id.includes(want));
+    if (loose) return loose;
+  }
+  return null;
+};
+
+export async function pickModel(provider, key, cached) {
   if (cached) return cached;
-  const data = await groqFetch("/models", key);
-  const ids = (data.data || []).map((m) => m.id);
-  const usable = ids.filter((id) => !/whisper|guard|tts|playai|orpheus|compound/i.test(id));
-  return PREFERRED_MODELS.find((m) => ids.includes(m)) || usable[0];
+  const p = PROVIDERS[provider];
+  if (p.noList) return p.prefer[0];
+  const data = await call(p, key, "/models");
+  const ids = (data.data || data.models || []).map((m) => m.id || m.name).filter(Boolean)
+    .filter((id) => !/whisper|guard|tts|audio|image|embed|vision|realtime|transcribe|search|moderation|playai|orpheus|compound|dall|imagen|veo|aqa/i.test(id));
+  const id = pickFrom(ids, p.prefer) || ids[0];
+  if (!id) throw Object.assign(new Error(`${p.name} offered no usable model.`), { code: "api" });
+  return id.replace(/^models\//, "");
+}
+
+// One chat turn with a system prompt, returning the reply text.
+async function chat(p, key, model, system, messages, { json = true, temperature = 0.4 } = {}) {
+  if (p.kind === "anthropic") {
+    const data = await call(p, key, "/messages", { model, system, messages, max_tokens: 1600, temperature });
+    return (data.content || []).map((c) => c.text || "").join("");
+  }
+  if (p.kind === "gemini") {
+    const data = await call(p, key, `/models/${model}:generateContent`, {
+      systemInstruction: { parts: [{ text: system }] },
+      contents: messages.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] })),
+      generationConfig: { temperature, maxOutputTokens: 2048, ...(json ? { responseMimeType: "application/json" } : {}) },
+    });
+    return data.candidates?.[0]?.content?.parts?.map((x) => x.text || "").join("") || "";
+  }
+  const body = { model, messages: [{ role: "system", content: system }, ...messages] };
+  if (p.newParams) body.max_completion_tokens = 4000; // newer OpenAI models: no max_tokens, fixed temperature
+  else { body.max_tokens = 1600; body.temperature = temperature; }
+  if (json) body.response_format = { type: "json_object" };
+  try {
+    const data = await call(p, key, "/chat/completions", body);
+    return data.choices?.[0]?.message?.content || "";
+  } catch (err) {
+    if (err.code !== "api" || err.status !== 400 || !json) throw err;
+    return chat(p, key, model, system, messages, { json: false, temperature }); // JSON mode refused: ask plainly
+  }
 }
 
 // Models sometimes wrap JSON in code fences, add comments or trailing commas, or prose around
@@ -153,27 +242,15 @@ function extractJson(text) {
   for (const x of attempts) {
     try { return JSON.parse(x); } catch (err) { last = err; }
   }
-  const err = new Error(`Groq's plan was unreadable (${last?.message ?? "no JSON"}).`);
+  const err = new Error(`The plan was unreadable (${last?.message ?? "no JSON"}).`);
   err.code = "parse";
   throw err;
 }
 
-export async function groqPlan(key, model, state) {
-  const messages = [
-    { role: "system", content: SYSTEM },
-    { role: "user", content: `Here is the run file. Plan the next session.\n\n${runText(state)}` },
-  ];
-  const body = { model, messages, temperature: 0.4, max_tokens: 1600, response_format: { type: "json_object" } };
-  const ask = async () => {
-    try {
-      return await groqFetch("/chat/completions", key, body);
-    } catch (err) {
-      if (err.code !== "api" || err.status !== 400 || !body.response_format) throw err;
-      delete body.response_format; // some models reject JSON mode; ask plainly instead
-      return groqFetch("/chat/completions", key, body);
-    }
-  };
-  let reply = (await ask()).choices?.[0]?.message?.content || "";
+export async function aiPlan(provider, key, model, state) {
+  const p = PROVIDERS[provider];
+  const messages = [{ role: "user", content: `Here is the run file. Plan the next session.\n\n${runText(state)}` }];
+  let reply = await chat(p, key, model, SYSTEM, messages);
   try {
     return extractJson(reply);
   } catch (err) {
@@ -181,8 +258,7 @@ export async function groqPlan(key, model, state) {
     // One repair round: show the model its reply and the parser's complaint.
     messages.push({ role: "assistant", content: reply },
       { role: "user", content: `That was not valid JSON (${err.message}). Reply again with only the corrected JSON object: no comments, no trailing commas, no text outside it.` });
-    body.temperature = 0.1;
-    reply = (await ask()).choices?.[0]?.message?.content || "";
+    reply = await chat(p, key, model, SYSTEM, messages, { temperature: 0.1 });
     return extractJson(reply);
   }
 }

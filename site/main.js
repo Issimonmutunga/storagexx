@@ -1,9 +1,11 @@
-// onexx: one screen. Press the button, Groq reads the previous run and writes a plan,
+// onexx: one screen. Press the button, an AI (or this device) reads the shared run and writes a plan,
 // this device runs it, and the calibration moves a little closer.
-import { devicePlan, describeSetup, focusText, groqPlan, parseRunFile, pickModel, runFile } from "./planner.js";
+import { PROVIDERS, aiPlan, detectProvider, devicePlan, describeSetup, focusText, parseRunFile, pickModel, runFile } from "./planner.js";
 
 const $ = (id) => document.getElementById(id);
-const KEY = { state: "storagexx.run.v1", groq: "storagexx.groqKey", model: "storagexx.groqModel", asked: "storagexx.askedKey" };
+// The key keeps its old storage name so keys saved before other providers existed still work.
+const KEY = { state: "storagexx.run.v1", groq: "storagexx.groqKey", model: "storagexx.groqModel", asked: "storagexx.askedKey", provider: "storagexx.provider" };
+const providerOf = (key) => store.get(KEY.provider) || detectProvider(key) || "groq";
 const CEILING = 16; // bits: the best detector in the search space
 const TIME_BUDGET_S = 180;
 const FIELDS = ["f1", "f2", "duration", "drive", "adc_bits", "use_reference", "fr1", "fr2", "ref_drive",
@@ -18,6 +20,7 @@ const store = {
 let state = null; // the run, persisted in localStorage
 let live = null; // best setup while a session runs
 let worker = null, engineReady = false, session = null;
+let sharedUrl = ""; // the shared-run server, from config.json; empty = this device only
 
 // ---------- state ------------------------------------------------------------------------------
 
@@ -48,9 +51,59 @@ function save() {
 
 async function loadState() {
   const saved = store.get(KEY.state);
-  if (saved) { try { const s = JSON.parse(saved); if (s.version === 1) return s; } catch { /* fall back */ } }
-  const ref = await (await fetch("data/reference.json")).json();
-  return stateFromReference(ref);
+  let s = null;
+  if (saved) { try { s = JSON.parse(saved); if (s.version !== 1) s = null; } catch { s = null; } }
+  if (!s) s = stateFromReference(await (await fetch("data/reference.json")).json());
+  // This device's own effort, kept apart from the run's totals (everyone's, once shared).
+  if (!s.device) s.device = s.shared ? { sessions: 0, setups: 0, seconds: 0 } : { ...s.totals };
+  s.pending = s.pending || [];
+  return s;
+}
+
+// ---------- the shared run: everyone continues one calibration ---------------------------------
+// The server re-scores every setup it receives, so its run is the source of truth. A device keeps
+// its own effort and any setups it could not share yet, and adopts the shared run otherwise.
+
+async function sharedFetch(path, opts = {}, timeoutMs = 90000) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeoutMs); // free hosts can take a minute to wake
+  try {
+    const r = await fetch(`${sharedUrl}${path}`, { ...opts, signal: ctl.signal });
+    if (!r.ok) throw Object.assign(new Error(`shared run: HTTP ${r.status}`), { status: r.status });
+    return await r.json();
+  } finally { clearTimeout(timer); }
+}
+
+function adopt(shared) {
+  if (!shared || shared.version !== 1) return;
+  state = { ...shared, device: state.device, pending: state.pending };
+  save();
+  if (!session) renderReadout();
+}
+
+async function pullShared() {
+  if (!sharedUrl) return;
+  try { adopt(await sharedFetch("/run")); } catch (err) { console.warn("Shared run unavailable:", err); }
+}
+
+// Send a session's best setups (and any left over from before). Returns true once shared.
+async function pushShared(rows, setups, seconds, plan) {
+  if (!sharedUrl) return false;
+  const send = [...state.pending, ...rows].sort((a, b) => b.fitness - a.fitness).slice(0, 24);
+  try {
+    const out = await sharedFetch("/run/session", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ rows: send, setups, seconds, plan }),
+    });
+    state.pending = [];
+    adopt(out.state);
+    return true;
+  } catch (err) {
+    console.warn("Could not share this session yet:", err);
+    state.pending = send.slice(0, 24);
+    save();
+    return false;
+  }
 }
 
 // ---------- readout ----------------------------------------------------------------------------
@@ -65,10 +118,13 @@ function renderReadout() {
     b.use_reference ? `ref ${b.fr1} + ${b.fr2} Hz` : "no reference",
   ].map((v) => `<span>${v}</span>`).join("");
   $("values").title = describeSetup(b);
-  const t = state.totals;
+  const t = state.device;
   $("device").textContent = t.sessions
     ? `${t.sessions} session${t.sessions > 1 ? "s" : ""} · ${t.setups.toLocaleString()} setups · ${Math.max(1, Math.round(t.seconds / 60))} min`
     : "Not lent yet";
+  const all = state.totals;
+  $("everyone-item").hidden = !state.shared;
+  $("everyone").textContent = `${all.sessions.toLocaleString()} session${all.sessions === 1 ? "" : "s"} · ${all.setups.toLocaleString()} setups`;
   knot.setTarget(b);
 }
 
@@ -221,20 +277,21 @@ async function lend() {
 
   let plan;
   if (key) {
-    status("Groq is thinking…");
+    const provider = providerOf(key), name = PROVIDERS[provider].name;
+    status(`${name} is thinking…`);
     try {
-      const model = await pickModel(key, store.get(KEY.model));
+      const model = await pickModel(provider, key, store.get(KEY.model));
       store.set(KEY.model, model);
-      plan = await groqPlan(key, model, state);
-      session.by = `Groq (${model})`;
+      plan = await aiPlan(provider, key, model, state);
+      session.by = `${name} (${model})`;
     } catch (err) {
       plan = devicePlan(state);
-      session.note = err.code === "key" ? "Groq rejected the key"
-        : err.code === "rate" ? "Groq was busy"
-        : err.code === "parse" ? "Groq's plan was unreadable"
-        : "Groq could not be reached";
-      console.warn("Groq planning failed:", err);
-      if (err.code === "key") store.del(KEY.model);
+      session.note = err.code === "key" ? `${name} rejected the key`
+        : err.code === "rate" ? `${name} was busy`
+        : err.code === "parse" ? `${name}'s plan was unreadable`
+        : `${name} could not be reached`;
+      console.warn("AI planning failed:", err);
+      store.del(KEY.model); // pick afresh next time (key, quota or model may have changed)
     }
   } else {
     plan = devicePlan(state);
@@ -295,9 +352,9 @@ function finishSession() {
   const before = s.startBest, after = state.rows[0];
   state.best = after;
   state.generation = s.generation || state.generation;
-  state.totals.sessions += 1;
-  state.totals.setups += s.rows.length;
-  state.totals.seconds += seconds;
+  for (const t of state.shared ? [state.device] : [state.device, state.totals]) {
+    t.sessions += 1; t.setups += s.rows.length; t.seconds += seconds;
+  }
   state.history.push({ at: new Date().toISOString(), fitness: after.fitness, drift_bits: after.drift_bits, by: "device" });
   state.plans.push({
     at: new Date().toISOString(), by: s.by, rationale: s.plan?.rationale || "", gained: after.fitness - before.fitness,
@@ -311,6 +368,13 @@ function finishSession() {
   endUI();
   renderReadout();
   showResult(before, after, s.rows.length, seconds, s);
+  if (sharedUrl) {
+    const best = s.rows.map(slim).sort((a, b) => b.fitness - a.fitness).slice(0, 16);
+    const plan = { by: s.by, rationale: s.plan?.rationale || "", focusText: focusText(s.plan?.focus) };
+    pushShared(best, s.rows.length, seconds, plan).then((ok) => {
+      $("r-share").textContent = ok ? "Shared with everyone." : "Saved here. It will be shared next time.";
+    });
+  }
 }
 
 function endUI() {
@@ -322,6 +386,7 @@ function endUI() {
 // ---------- result card ------------------------------------------------------------------------
 
 function showResult(before, after, n, seconds, s) {
+  $("r-share").textContent = sharedUrl ? "Sharing with everyone…" : "";
   const gained = after.fitness - before.fitness;
   const mins = seconds >= 90 ? `${Math.round(seconds / 60)} min` : `${Math.round(seconds)} s`;
   $("r-kicker").textContent = gained > 1e-6 ? "Your resources brought this closer." : "Your resources narrowed the search.";
@@ -344,10 +409,19 @@ function hideResult() { $("result").classList.remove("shown"); $("result").hidde
 function openSheet(mode) {
   const sheet = $("sheet");
   sheet.dataset.mode = mode || "";
-  $("groq-key").value = store.get(KEY.groq) || "";
-  $("key-state").textContent = store.get(KEY.groq) ? "A key is saved on this device." : "No key saved.";
+  const key = store.get(KEY.groq) || "";
+  $("groq-key").value = key;
+  $("provider").value = key ? providerOf(key) : "groq";
+  providerChanged();
+  $("key-state").textContent = key ? `A ${PROVIDERS[providerOf(key)].name} key is saved on this device.` : "No key saved.";
   sheet.showModal();
   if (mode === "key") $("groq-key").focus();
+}
+
+function providerChanged() {
+  const p = PROVIDERS[$("provider").value];
+  $("key-link").href = p.keys;
+  $("key-link").textContent = `Get an API key from ${p.name}`;
 }
 
 function download(name, text) {
@@ -366,7 +440,8 @@ function wire() {
   $("key-form").addEventListener("submit", (ev) => {
     ev.preventDefault();
     const v = $("groq-key").value.trim();
-    if (v) { store.set(KEY.groq, v); store.del(KEY.model); } else store.del(KEY.groq);
+    store.del(KEY.model);
+    if (v) { store.set(KEY.groq, v); store.set(KEY.provider, $("provider").value); } else { store.del(KEY.groq); store.del(KEY.provider); }
     store.set(KEY.asked, "1");
     const wasPrompt = $("sheet").dataset.mode === "key";
     $("sheet").close();
@@ -378,15 +453,26 @@ function wire() {
     $("sheet").close();
     if (wasPrompt) lend();
   });
-  $("key-forget").addEventListener("click", () => { store.del(KEY.groq); store.del(KEY.model); $("groq-key").value = ""; $("key-state").textContent = "Key removed from this device."; });
+  $("key-forget").addEventListener("click", () => { store.del(KEY.groq); store.del(KEY.model); store.del(KEY.provider); $("groq-key").value = ""; $("key-state").textContent = "Key removed from this device."; });
+  $("provider").addEventListener("change", providerChanged);
+  $("groq-key").addEventListener("input", () => { // pasting a recognisable key picks its provider
+    const guess = detectProvider($("groq-key").value);
+    if (guess && guess !== "openai") { $("provider").value = guess; providerChanged(); }
+  });
   $("save-run").addEventListener("click", () => download(`onexx-run-${new Date().toISOString().slice(0, 10)}.txt`, runFile(state)));
   $("load-run").addEventListener("change", async (ev) => {
     const file = ev.target.files?.[0];
     if (!file) return;
     try {
       const next = parseRunFile(await file.text());
-      if (state.totals.sessions && !confirm("Replace this device's progress with the run in this file?")) return;
-      state = next; save(); renderReadout();
+      if (sharedUrl) {
+        // With a shared run, a file's setups are offered to everyone (the server re-scores them).
+        const ok = await pushShared(next.rows.slice(0, 24), 0, 0, { by: "run file", rationale: "", focusText: "" });
+        $("run-msg").textContent = ok ? "Its setups were shared with everyone." : "Saved here. They will be shared next time.";
+        return;
+      }
+      if (state.device.sessions && !confirm("Replace this device's progress with the run in this file?")) return;
+      state = { ...next, device: state.device, pending: [] }; save(); renderReadout();
       $("run-msg").textContent = `Loaded. Best so far: ${next.best.drift_bits.toFixed(2)} bits.`;
     } catch (err) {
       $("run-msg").textContent = err.message;
@@ -394,9 +480,11 @@ function wire() {
   });
   $("reset-run").addEventListener("click", async () => {
     if (!confirm("Forget this device's progress and start again from the reference run?")) return;
+    const device = state.device;
     store.del(KEY.state);
-    state = await loadState(); save(); renderReadout();
-    $("run-msg").textContent = "Starting again from the reference run.";
+    state = await loadState(); state.device = device; save(); renderReadout();
+    await pullShared();
+    $("run-msg").textContent = state.shared ? "Back on the shared run." : "Starting again from the reference run.";
   });
 }
 
@@ -410,5 +498,11 @@ function wire() {
   } catch (err) {
     status("Could not load the previous run.");
     console.error(err);
+    return;
   }
+  try { sharedUrl = ((await (await fetch("config.json", { cache: "no-cache" })).json()).shared || "").replace(/\/$/, ""); } catch { sharedUrl = ""; }
+  const override = new URLSearchParams(location.search).get("shared");
+  if (override !== null) sharedUrl = override.replace(/\/$/, "");
+  await pullShared();
+  if (state.pending.length) pushShared([], 0, 0, { by: "this device", rationale: "", focusText: "" });
 })();

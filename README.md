@@ -161,7 +161,8 @@ controls), not an efficient multiplier.
 **https://issimonmutunga.github.io/storagexx/** is one quiet screen. It shows the best
 precision reached so far (bits that survive drift, out of 16) and the calibration values
 behind it, plus one button: **Lend this device**. Any phone or laptop that presses it continues
-the calibration locally, then shows what its resources added ("Your resources brought this
+one **shared** calibration run, picking up where the last device stopped, then shows what its
+resources added ("Your resources brought this
 closer."). The full explainer and study live on [`lab.html`](site/lab.html).
 
 **How a session works.**
@@ -169,12 +170,13 @@ closer."). The full explainer and study live on [`lab.html`](site/lab.html).
 1. The run so far is written out as a plain-text **run file**: the environment, the score
    formula, the best setup, the top setups, the best score after each session, and the
    previous plans and what they gained.
-2. A **planner** reads it and writes the next plan. If the visitor has saved a free
-   [Groq](https://console.groq.com/keys) API key, an LLM on Groq writes the plan. Otherwise a
+2. A **planner** reads it and writes the next plan. If the visitor has saved an API key from
+   Groq (free), Google Gemini, OpenRouter, OpenAI, Anthropic, xAI, Mistral or DeepSeek, that
+   provider's LLM writes the plan. Otherwise a
    simple planner on the device does. It refines around the best setup and widens the search
    after two sessions in a row with no gain.
 3. The device runs the plan with the same storagexx engine (Pyodide in a Web Worker) for up
-   to three minutes, then merges the setups it found into the run.
+   to three minutes, then sends its best setups to the shared run.
 
 The LLM writes a **plan, not code**: a focus region (frequency range, windows, drive and ADC
 ranges, reference on or off), a mutation rate, a population size, a number of rounds and up
@@ -182,10 +184,28 @@ to eight seed setups. `storagexx.discovery.plan.Plan.from_dict` clamps every fie
 search space and drops anything malformed, so a bad reply can only waste a session. It cannot
 run code on the visitor's device.
 
-**Storage and privacy.** The run is kept in the browser's `localStorage`. The settings sheet
-(the menu at top right) saves it as a `.txt` run file and loads it on another device, so a
-run can move from laptop to phone. A Groq key is stored only in that browser and sent only to
-`api.groq.com`. The site has no server and never commits or collects a key.
+**The shared run.** A small server ([`src/storagexx/shared.py`](src/storagexx/shared.py), on
+Render's free plan via [`render.yaml`](render.yaml)) holds the one run everyone continues.
+Devices send only the genes of their best setups. The server repairs each into the search
+space and **re-scores it with this package**, so a faked score cannot enter the run; it also
+caps the reported effort, trims text fields and allows one session per address every 20 s.
+Render's free disk is wiped on restart, so the run is saved as `shared/run.json` on the
+`shared-run` branch of this repository: every session is a commit, and the history is the
+audit trail. The free server sleeps when idle and takes about a minute to wake; meanwhile a
+device works from its last copy, and anything it could not send is kept and sent next time.
+
+**Storage and privacy.** Each browser keeps a copy of the run, its own totals and any unsent
+setups in `localStorage`. The settings sheet (the menu at top right) still saves a `.txt` run
+file; loading one offers its setups to the shared run. An API key is stored only in that
+browser and sent only to its own provider (all eight accept direct browser calls). The shared
+run never sees a key, and nothing personal is sent to it: setups, counts, and the plan's
+one-line rationale.
+
+**Running your own shared run.** Fork, then on Render: *New > Blueprint*, pick the fork, and
+paste a fine-grained GitHub token (that repository only, *Contents: read and write*) as
+`GITHUB_TOKEN`. Put the service's URL in [`site/config.json`](site/config.json) (empty means each device keeps its own run). Locally:
+`pip install -e ".[web]"` then `uvicorn storagexx.shared:app --port 8010` (without a token
+the run lives in memory) and open the site with `?shared=http://localhost:8010`.
 
 - Source: [`site/`](site/) (`index.html`, `main.js`, `planner.js`, `main.css`, plus
   `lab.html`/`app.js` for the explainer, and `worker.js` for the engine). Deployed by

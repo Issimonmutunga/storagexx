@@ -1,0 +1,23 @@
+# Render blueprint for the onexx shared run (free plan).
+# Dashboard: New > Blueprint > pick this repository. Then set GITHUB_TOKEN when asked.
+services:
+  - type: web
+    name: onexx-shared
+    runtime: python
+    plan: free
+    region: frankfurt
+    buildCommand: pip install ".[web]"
+    startCommand: uvicorn storagexx.shared:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.8"
+      - key: GITHUB_TOKEN
+        sync: false # paste a fine-grained token: this repo only, Contents read and write
+      - key: GITHUB_REPO
+        value: Issimonmutunga/storagexx
+      - key: SHARED_BRANCH
+        value: shared-run
+      - key: ALLOWED_ORIGINS
+        value: https://issimonmutunga.github.io
