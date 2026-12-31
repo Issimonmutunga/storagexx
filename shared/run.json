@@ -728,12 +728,18 @@
    "fitness": 11.00322185912214,
    "drift_bits": 10.822622899827062,
    "by": "device"
+  },
+  {
+   "at": "2026-12-31T16:40:55+00:00",
+   "fitness": 11.00322185912214,
+   "drift_bits": 10.822622899827062,
+   "by": "device"
   }
  ],
  "totals": {
-  "sessions": 1,
-  "setups": 297,
-  "seconds": 26.622
+  "sessions": 2,
+  "setups": 420,
+  "seconds": 44.977000000000004
  },
  "plans": [
   {
@@ -743,10 +749,18 @@
    "gained": 0.0,
    "setups": 297,
    "focusText": "65-147 Hz, 0.5/1 s, drive 2.00-4.00, 14-16 bits, with reference"
+  },
+  {
+   "at": "2026-12-31T16:40:55+00:00",
+   "by": "Groq (openai/gpt-oss-120b)",
+   "rationale": "Shift frequencies, keep short window",
+   "gained": 0.0,
+   "setups": 123,
+   "focusText": "150-160 Hz, 0.5/1 s, drive 2.00-4.00, 14-16 bits, reference optional"
   }
  ],
  "shared": {
-  "rev": 1,
-  "updated": "2026-12-31T16:20:42+00:00"
+  "rev": 2,
+  "updated": "2026-12-31T16:40:55+00:00"
  }
 }
