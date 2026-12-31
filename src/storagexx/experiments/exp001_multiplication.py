@@ -71,27 +71,33 @@ class Exp001Config:
     ref_f1: float | None = None
     ref_f2: float | None = None
     ref_amp: float = 1.0
-    # Resonant (dispersive) chi2: a flat background plus a Lorentzian peak,
-    #   chi2(f) = chi2 * (1 + res_strength * L(f)),  L(f) = 1 / (1 - i (f - res_freq) / res_linewidth)
-    # evaluated at each mixing product's output frequency (L is the complex response of a
-    # driven, damped mode: peak 1 at res_freq, half-width res_linewidth).
-    res_freq: float = 200.0
-    res_linewidth: float = 20.0
-    res_strength: float = 0.0
-    # Drift *after* calibration: the whole chi2 scales by (1 + chi2_drift) and the resonance
-    # moves by res_shift hertz (e.g. thermally). The shift changes chi2 most near resonance.
+    # Resonant (dispersive) chi2: a flat background plus Lorentzian peaks,
+    #   chi2(f) = chi2 * (1 + sum_k R_k * L_k(f)),  L_k(f) = 1 / (1 - i (f - f_k) / w_k)
+    # evaluated at each mixing product's output frequency. L_k is the complex response of a
+    # driven, damped mode: peak 1 at f_k, half-width w_k. Each entry is (f_k, w_k, R_k).
+    resonances: tuple[tuple[float, float, float], ...] = ()
+    # Drift *after* calibration: the whole chi2 scales by (1 + chi2_drift), and resonance k
+    # moves by shift_k hertz while its width and strength scale by (1 + width_k), (1 + strength_k).
+    # One (shift_k, width_k, strength_k) per resonance; missing entries mean no drift.
     chi2_drift: float = 0.0
-    res_shift: float = 0.0
+    res_drift: tuple[tuple[float, float, float], ...] = ()
 
     @property
     def resonant(self) -> bool:
-        return self.res_strength != 0.0
+        return any(r[2] for r in self.resonances)
+
+    @property
+    def resonance_drifts(self) -> bool:
+        return self.resonant and any(any(d) for d in self.res_drift)
 
     def chi2_gain(self, f: float, drifted: bool = True) -> complex:
         """Complex chi2 response at output frequency ``f``, relative to the background chi2."""
-        f0 = self.res_freq + (self.res_shift if drifted else 0.0)
-        lorentz = 1.0 / (1.0 - 1j * (f - f0) / self.res_linewidth)
-        g = 1.0 + self.res_strength * lorentz
+        g = 1.0 + 0j
+        for k, (f0, w, strength) in enumerate(self.resonances):
+            if drifted and k < len(self.res_drift):
+                shift, dw, ds = self.res_drift[k]
+                f0, w, strength = f0 + shift, w * (1 + dw), strength * (1 + ds)
+            g += strength / (1.0 - 1j * (f - f0) / w)
         return g * (1.0 + self.chi2_drift) if drifted else g
 
     @property
@@ -138,7 +144,9 @@ def adc_full_scale(cfg: Exp001Config) -> float:
         e_max += 2.0 * abs(cfg.ref_amp)
     chi = list(cfg.chi)
     if len(chi) > 1:
-        worst = (1.0 + abs(cfg.chi2_drift)) * (1.0 + abs(cfg.res_strength))
+        s_max = [abs(r[2]) * (1 + abs(cfg.res_drift[k][2]) if k < len(cfg.res_drift) else 1)
+                 for k, r in enumerate(cfg.resonances)]
+        worst = (1.0 + abs(cfg.chi2_drift)) * (1.0 + sum(s_max))
         chi[1] = chi[1] * worst
     p_max = sum(abs(c) * e_max ** (k + 1) for k, c in enumerate(chi))
     return p_max + 4.0 * cfg.noise_std
@@ -157,13 +165,13 @@ def measure(
     """Physical part of the pipeline: encode -> medium -> detector (-> ADC).
 
     ``ideal`` skips noise and digitisation (used for calibration). ``drifted=False`` measures
-    the medium as it was at calibration time, ignoring ``chi2_drift`` and ``res_shift``.
+    the medium as it was at calibration time, ignoring ``chi2_drift`` and ``res_drift``.
     """
     t = _time(cfg)
     modes = cfg.encoding.encode(a, b)
     e = superpose(modes, t)
     chi = cfg.chi if chi is None else chi
-    drifting = drifted and (cfg.chi2_drift or (cfg.resonant and cfg.res_shift))
+    drifting = drifted and (cfg.chi2_drift or cfg.resonance_drifts)
     if len(chi) > 1 and chi[1] and (cfg.resonant or drifting):
         # Dispersive chi2: each mixing product sees chi2 at its own output frequency.
         p = polarisation(e, (chi[0], 0.0, *chi[2:]))
@@ -251,10 +259,18 @@ def _effective_gain(
 # --- sweeps -------------------------------------------------------------------------------
 
 REFERENCE = {"ref_f1": 47.0, "ref_f2": 59.0, "ref_amp": 1.0}  # collision-free with 30/42 Hz
+NEAR_REFERENCE = {"ref_f1": 5.0, "ref_f2": 68.0, "ref_amp": 1.0}  # readout 73 Hz, 1 Hz from data
 # Resonant medium used by the sweeps: background chi2 plus a peak 4x stronger at 200 Hz,
 # 20 Hz half-width. Data carriers 30/42 Hz read out at 72 Hz, far below the peak.
-RESONANCE = {"res_freq": 200.0, "res_linewidth": 20.0, "res_strength": 4.0}
+RESONANCE = {"resonances": ((200.0, 20.0, 4.0),)}
 RES_SHIFTS = [0.0, 1.0, 2.0, 5.0, 10.0, 20.0]  # Hz, i.e. 0 to 1 linewidth
+RES_FRACTIONS = [0.0, 0.02, 0.05, 0.1, 0.2]  # width / strength drift
+# A richer medium: three resonances. Data readout at 72 Hz sits on the tail of the 120 Hz one.
+MULTI_RESONANCE = {"resonances": ((120.0, 15.0, 3.0), (200.0, 20.0, 4.0), (290.0, 25.0, 2.0))}
+
+
+def shift_drift(hz: float, n: int = 1) -> tuple[tuple[float, float, float], ...]:
+    return ((hz, 0.0, 0.0),) * n
 # Collision-free reference pairs for 30/42 Hz whose readout runs from 1 Hz off the data readout
 # up to the resonance peak.
 REFERENCE_POSITIONS = [(5.0, 68.0), (47.0, 59.0), (5.0, 131.0), (5.0, 155.0), (20.0, 160.0), (40.0, 160.0)]
@@ -300,14 +316,30 @@ def run_all(base: Exp001Config) -> dict[str, list[Exp001Result]]:
                         calibration_chi=nominal, **REFERENCE))
             for d in drift
         ],
-        "resonance_shift_no_reference": sweep(base, "res_shift", RES_SHIFTS, **RESONANCE),
+        "resonance_shift_no_reference": sweep(
+            base, "res_drift", [shift_drift(s) for s in RES_SHIFTS], **RESONANCE
+        ),
         "resonance_shift_with_reference": sweep(
-            base, "res_shift", RES_SHIFTS, **RESONANCE, **REFERENCE
+            base, "res_drift", [shift_drift(s) for s in RES_SHIFTS], **RESONANCE, **REFERENCE
         ),
         "reference_position_near_resonance": [
-            run(replace(base, res_shift=5.0, ref_f1=r1, ref_f2=r2, **RESONANCE))
+            run(replace(base, res_drift=shift_drift(5.0), ref_f1=r1, ref_f2=r2, **RESONANCE))
             for r1, r2 in REFERENCE_POSITIONS
         ],
+        "linewidth_drift_multi_resonance": sweep(
+            base, "res_drift", [((0.0, x, 0.0),) * 3 for x in RES_FRACTIONS], **MULTI_RESONANCE
+        ),
+        "linewidth_drift_multi_resonance_reference": sweep(
+            base, "res_drift", [((0.0, x, 0.0),) * 3 for x in RES_FRACTIONS],
+            **MULTI_RESONANCE, **NEAR_REFERENCE,
+        ),
+        "strength_drift_multi_resonance": sweep(
+            base, "res_drift", [((0.0, 0.0, x),) * 3 for x in RES_FRACTIONS], **MULTI_RESONANCE
+        ),
+        "strength_drift_multi_resonance_reference": sweep(
+            base, "res_drift", [((0.0, 0.0, x),) * 3 for x in RES_FRACTIONS],
+            **MULTI_RESONANCE, **NEAR_REFERENCE,
+        ),
         "chi3_contamination": sweep(
             base, "chi", [(0.0, 1.0, c) for c in (0.0, 0.1, 0.5, 1.0)]
         ),
@@ -333,11 +365,27 @@ _SWEEP_PARAM = {
     ),
     "resonance_shift_no_reference": (
         "resonance shift, Hz (peak 200 Hz, half-width 20 Hz; data at 72 Hz)",
-        lambda r: f"{r.config.res_shift:g}",
+        lambda r: f"{r.config.res_drift[0][0]:g}",
     ),
     "resonance_shift_with_reference": (
         "resonance shift, Hz (reference at 47+59 = 106 Hz)",
-        lambda r: f"{r.config.res_shift:g}",
+        lambda r: f"{r.config.res_drift[0][0]:g}",
+    ),
+    "linewidth_drift_multi_resonance": (
+        "linewidth drift, all of 120/200/290 Hz resonances (no reference)",
+        lambda r: f"{r.config.res_drift[0][1]:+.0%}",
+    ),
+    "linewidth_drift_multi_resonance_reference": (
+        "linewidth drift, all resonances (reference at 73 Hz)",
+        lambda r: f"{r.config.res_drift[0][1]:+.0%}",
+    ),
+    "strength_drift_multi_resonance": (
+        "strength drift, all resonances (no reference)",
+        lambda r: f"{r.config.res_drift[0][2]:+.0%}",
+    ),
+    "strength_drift_multi_resonance_reference": (
+        "strength drift, all resonances (reference at 73 Hz)",
+        lambda r: f"{r.config.res_drift[0][2]:+.0%}",
     ),
     "reference_position_near_resonance": (
         "reference readout, Hz (resonance shift 5 Hz)",

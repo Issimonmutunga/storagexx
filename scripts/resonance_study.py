@@ -1,13 +1,15 @@
-"""How much drift does a reference channel still cancel in a resonant chi2 medium?
+"""How much drift does a reference channel still cancel in a medium with several resonances?
 
-The medium has a background chi2 plus a Lorentzian resonance (default: 4x stronger peak at
-200 Hz, 20 Hz half-width). Between calibration and use, chi2 drifts by +/-5% overall and the
-resonance moves by +/- the shift. For each shift, runs the discovery search and records the best
-drift-robust precision with and without a reference channel, and where the best setup places
-its readouts relative to the peak. Every run is stored in the database, and a summary is
-written to site/data/resonance.json for the public site.
+The medium has a background chi2 plus three Lorentzian resonances (120, 200 and 290 Hz). After
+calibration, chi2 drifts +/-5% overall and every resonance may move, widen or narrow, and
+strengthen or weaken. Drift severity k scales all three: k = 1 means 5 Hz, 10% width and 10%
+strength. Candidates are scored on the worst of several corner scenarios. The study runs the
+discovery search at each severity, then at k = 1 with only one kind of drift at a time, and
+records the best drift-robust precision with and without a reference channel and where the
+best setups read out. Runs are stored in the database; a summary goes to
+site/data/resonance.json for the public site.
 
-Usage: python scripts/resonance_study.py [--generations 150] [--shifts 0 1 2 5 10 20]
+Usage: python scripts/resonance_study.py [--generations 120] [--levels 0 0.25 0.5 1 2]
 """
 
 from __future__ import annotations
@@ -58,11 +60,31 @@ def summarise(evals: list[dict]) -> dict:
     return out
 
 
+MEDIUM = ((120.0, 15.0, 3.0), (200.0, 20.0, 4.0), (290.0, 25.0, 2.0))
+UNIT = {"res_shift": 5.0, "res_width_drift": 0.1, "res_strength_drift": 0.1}
+COMPONENTS = {"position": "res_shift", "width": "res_width_drift", "strength": "res_strength_drift"}
+
+
+def study_run(store: Store, weights: Weights, env: Environment, note: str, generations: int,
+              extra: dict) -> dict:
+    rid = store.new_run(env, weights, note)
+    search = EvolutionarySearch(env, weights, seed=0)
+    t0 = time.monotonic()
+    for _ in range(generations):
+        store.record(rid, search.step())
+    row = {**extra, "run_id": rid, **summarise(store.evaluations(rid))}
+    br = row["best_ref"]
+    print(f"{note}: plain {row['plain_drift_bits']:.2f} bits, reference "
+          f"{row['ref_drift_bits']:.2f} bits, best readouts "
+          f"{br['data_hz'] if br else '-'}/{br['ref_hz'] if br else '-'} Hz, "
+          f"top data readouts {row['top_data_hz'][:5]}  ({time.monotonic() - t0:.0f}s)", flush=True)
+    return row
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("--generations", type=int, default=150)
-    p.add_argument("--shifts", type=float, nargs="+", default=[0.0, 1.0, 2.0, 5.0, 10.0, 20.0])
-    p.add_argument("--strength", type=float, default=4.0)
+    p.add_argument("--generations", type=int, default=120)
+    p.add_argument("--levels", type=float, nargs="+", default=[0.0, 0.25, 0.5, 1.0, 2.0])
     p.add_argument("--db", default="runs/discovery.sqlite")
     p.add_argument("--out", default=str(ROOT / "site" / "data" / "resonance.json"))
     args = p.parse_args()
@@ -70,33 +92,28 @@ def main() -> None:
     store = Store(args.db)
     weights = Weights()
     levels = []
-    for level in args.shifts:
-        env = Environment(res_strength=args.strength, res_shift=level)
-        rid = store.new_run(env, weights, f"resonance study: shift={level:g} Hz")
-        search = EvolutionarySearch(env, weights, seed=0)
-        t0 = time.monotonic()
-        for _ in range(args.generations):
-            store.record(rid, search.step())
-        row = {"shift": level, "run_id": rid, **summarise(store.evaluations(rid))}
-        levels.append(row)
-        print(f"shift {level:g} Hz: plain {row['plain_drift_bits']:.2f} bits, "
-              f"reference {row['ref_drift_bits']:.2f} bits, "
-              f"best ref readouts {row['best_ref']['data_hz'] if row['best_ref'] else '-'}/"
-              f"{row['best_ref']['ref_hz'] if row['best_ref'] else '-'} Hz, "
-              f"top data readouts {row['top_data_hz'][:5]}, "
-              f"ref share {row['ref_share_top50']:.0%}  ({time.monotonic() - t0:.0f}s)",
-              flush=True)
+    for k in args.levels:
+        env = Environment(resonances=MEDIUM, **{key: k * v for key, v in UNIT.items()})
+        levels.append(study_run(store, weights, env, f"multi-resonance study: severity {k:g}",
+                                args.generations, {"severity": k}))
+    components = []
+    for name, key in COMPONENTS.items():
+        env = Environment(resonances=MEDIUM, **{key: UNIT[key]})
+        components.append(study_run(store, weights, env, f"multi-resonance study: {name} only",
+                                    args.generations, {"component": name, key: UNIT[key]}))
 
-    env = Environment(res_strength=args.strength)
+    env = Environment(resonances=MEDIUM, **UNIT)
     payload = {
         "generations": args.generations,
         "drift": env.drift,
-        "res_freq": env.res_freq,
-        "res_linewidth": env.res_linewidth,
-        "res_strength": env.res_strength,
-        "model": "chi2(f) = chi2 (1 + drift) (1 + strength / (1 - i (f - f_res - shift) / width)); "
-                 "drift and shift signs unknown (worst case)",
+        "resonances": [list(r) for r in MEDIUM],
+        "unit": UNIT,
+        "drift_scenarios": env.drift_scenarios,
+        "model": "chi2(f) = chi2 (1 + drift) (1 + sum_k R_k / (1 - i (f - f_k) / w_k)); "
+                 "severity k moves f_k by k*5 Hz and scales w_k, R_k by 1 +/- k*10%; worst of "
+                 "corner scenarios",
         "levels": levels,
+        "components": components,
     }
     Path(args.out).write_text(json.dumps(payload, indent=1), encoding="utf-8")
     print(f"wrote {args.out}")

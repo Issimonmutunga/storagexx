@@ -12,20 +12,33 @@ const BRIDGE = `
 import json
 from storagexx.discovery.evaluate import Candidate, Environment, Evaluation, Weights
 from storagexx.discovery.feasibility import assess
+from storagexx.discovery.plan import Plan
 from storagexx.discovery.search import EvolutionarySearch
 
 FIELDS = ["effective_bits", "drift_bits", "rmse", "latency", "energy", "decoder_macs",
           "collisions", "null_ratio", "null_control_ok", "fitness"]
 
 class Session:
-    def __init__(self, env, weights, seed, rows=None, generation=0):
-        self.search = EvolutionarySearch(Environment.from_dict(env), Weights(**weights), seed=seed)
+    def __init__(self, env, weights, seed, rows=None, generation=0, plan=None):
+        kw = {}
+        if plan is not None:
+            kw = dict(pop_size=plan.population, n_children=plan.population,
+                      mutation_rate=plan.mutation_rate, focus=plan.focus.apply)
+        self.search = EvolutionarySearch(Environment.from_dict(env), Weights(**weights), seed=seed, **kw)
         self.rows = []
         self.gens = []
         if rows:
             self.rows = rows
             evals = [self._to_eval(r) for r in rows]
             self.search.resume(evals, generation)
+
+    def _row(self, e, generation):
+        row = dict(id=len(self.rows) + 1, generation=generation, **e.candidate.to_dict())
+        row.update({k: getattr(e, k) for k in FIELDS})
+        row["null_control_ok"] = int(row["null_control_ok"])
+        row["use_reference"] = int(row["use_reference"])
+        self.rows.append(row)
+        return row
 
     @staticmethod
     def _to_eval(r):
@@ -38,12 +51,7 @@ class Session:
         rec = self.search.step()
         new = []
         for e in rec.new_evaluations:
-            row = dict(id=len(self.rows) + 1, generation=rec.generation, **e.candidate.to_dict())
-            row.update({k: getattr(e, k) for k in FIELDS})
-            row["null_control_ok"] = int(row["null_control_ok"])
-            row["use_reference"] = int(row["use_reference"])
-            self.rows.append(row)
-            new.append(row)
+            new.append(self._row(e, rec.generation))
         best = max(self.search.population, key=lambda e: e.fitness)
         gen = dict(generation=rec.generation, best_fitness=rec.best.fitness,
                    median_fitness=rec.median_fitness, best_bits=rec.best.effective_bits,
@@ -54,6 +62,23 @@ class Session:
         return json.dumps(assess(self.rows, json.loads(gens_json)))
 
 session = None
+
+def start_plan(env_json, weights_json, seed, rows_json, generation, plan_json):
+    """Continue a previous run under a validated plan; returns the plan as applied."""
+    global session
+    plan = Plan.from_dict(json.loads(plan_json))
+    session = Session(json.loads(env_json), json.loads(weights_json), int(seed),
+                      json.loads(rows_json), int(generation), plan)
+    seeded = [session._row(e, session.search.generation) for e in session.search.seed_candidates(plan.seeds)]
+    best = max(session.search.population, key=lambda e: e.fitness)
+    return json.dumps({"plan": plan.to_dict(), "seeded": seeded,
+                       "best": dict(fitness=best.fitness, drift_bits=best.drift_bits,
+                                    effective_bits=best.effective_bits, **best.candidate.to_dict())})
+
+def best_json():
+    best = max(session.search.population, key=lambda e: e.fitness)
+    return json.dumps(dict(fitness=best.fitness, drift_bits=best.drift_bits,
+                           effective_bits=best.effective_bits, **best.candidate.to_dict()))
 
 def start(env_json, weights_json, seed, rows_json="[]", generation=0):
     global session
@@ -87,6 +112,29 @@ function start({ env, weights, seed, rows, generation }) {
   self.postMessage({ type: "started", restored: n });
 }
 
+function startPlan({ env, weights, seed, rows, generation, plan }) {
+  const fn = py.globals.get("start_plan");
+  const out = JSON.parse(fn(JSON.stringify(env), JSON.stringify(weights), seed, JSON.stringify(rows || []), generation || 0, JSON.stringify(plan || {})));
+  fn.destroy();
+  self.postMessage({ type: "plan-started", ...out });
+}
+
+// Run a planned session for a fixed number of generations (or until paused).
+async function planLoop(limit) {
+  for (let i = 0; i < limit && running; i++) {
+    const s = py.globals.get("session");
+    const out = JSON.parse(s.step());
+    s.destroy();
+    const bf = py.globals.get("best_json");
+    const best = JSON.parse(bf());
+    bf.destroy();
+    self.postMessage({ type: "plan-generation", index: i + 1, limit, ...out, best });
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  running = false;
+  self.postMessage({ type: "plan-done" });
+}
+
 async function loop(gensForFeas) {
   const session = () => py.globals.get("session");
   let gens = gensForFeas || [];
@@ -109,6 +157,8 @@ self.onmessage = async (ev) => {
   try {
     if (msg.type === "init") await init(msg.wheelUrl);
     else if (msg.type === "start") start(msg);
+    else if (msg.type === "start-plan") startPlan(msg);
+    else if (msg.type === "run-plan") { if (!running) { running = true; planLoop(msg.limit); } }
     else if (msg.type === "run") { if (!running) { running = true; loop(msg.generations); } }
     else if (msg.type === "pause") running = false;
   } catch (err) {

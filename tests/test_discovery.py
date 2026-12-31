@@ -150,7 +150,7 @@ def test_drift_weight_selects_worst_case_precision():
     assert fitness(12, 5, 1, 1, Weights(drift=0.0)) == pytest.approx(12)
 
 
-RES = Environment(n_trials=12, res_strength=4.0, res_shift=5.0)
+RES = Environment(n_trials=12, resonances=((200.0, 20.0, 4.0),), res_shift=5.0)
 
 
 def test_resonance_penalises_reference_near_peak():
@@ -169,7 +169,9 @@ def test_resonance_drift_never_beats_flat_medium():
 
 def test_environment_from_old_dict_ignores_retired_keys():
     env = Environment.from_dict({"chi2": 0.3, "dispersion": 1.0, "dispersion_f0": 100.0})
-    assert env.chi2 == 0.3 and env.res_strength == 0.0
+    assert env.chi2 == 0.3 and env.resonances == ()
+    old = Environment.from_dict({"res_strength": 4.0, "res_shift": 5.0})
+    assert old.resonances == ((200.0, 20.0, 4.0),) and old.res_shift == 5.0
 
 
 def test_repair_never_gives_reference_the_data_readout():
@@ -181,3 +183,34 @@ def test_repair_never_gives_reference_the_data_readout():
         c = repair(Candidate(f1, f2, dur, 1.0, 12, True, fr1, f1 + f2 - fr1, 1.0))
         assert c.fr1 + c.fr2 != c.f1 + c.f2
         assert len({c.f1, c.f2, c.fr1, c.fr2}) == 4
+
+
+
+MULTI = Environment(
+    n_trials=12,
+    resonances=((120.0, 15.0, 3.0), (200.0, 20.0, 4.0), (290.0, 25.0, 2.0)),
+    res_shift=5.0, res_width_drift=0.1, res_strength_drift=0.1,
+)
+
+
+def test_drift_scenarios_are_fixed_corners_including_aligned_extremes():
+    sc = MULTI.drift_scenarios_list()
+    assert len(sc) == MULTI.drift_scenarios and sc == MULTI.drift_scenarios_list()
+    assert sc[0] == (0.05, ((5.0, 0.1, 0.1),) * 3)
+    assert sc[1] == (-0.05, ((-5.0, -0.1, -0.1),) * 3)
+    for chi, res in sc:
+        assert abs(chi) == 0.05
+        assert all(abs(a) == m for r in res for a, m in zip(r, (5.0, 0.1, 0.1), strict=True))
+
+
+def test_multi_resonance_rewards_reference_next_to_data():
+    near = evaluate(Candidate(30, 42, 1.0, 2.0, 14, True, 5, 68, 2.0), MULTI, Weights())
+    plain = evaluate(Candidate(30, 42, 1.0, 2.0, 14), MULTI, Weights())
+    assert near.drift_bits > 6 > plain.drift_bits
+
+
+def test_environment_round_trips_through_json():
+    import json
+
+    env = Environment.from_dict(json.loads(json.dumps(MULTI.to_dict())))
+    assert env == MULTI

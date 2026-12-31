@@ -171,7 +171,13 @@ def test_reference_noise_close_to_prediction():
 
 # --- resonant (dispersive) chi2 ------------------------------------------------------------
 
-from storagexx.experiments.exp001_multiplication import RESONANCE, predicted_error  # noqa: E402
+from storagexx.experiments.exp001_multiplication import (  # noqa: E402
+    MULTI_RESONANCE,
+    NEAR_REFERENCE,
+    RESONANCE,
+    predicted_error,
+    shift_drift,
+)
 
 CLEAN = replace(BASE, noise_std=0.0, adc_bits=None)
 
@@ -211,14 +217,14 @@ def test_reference_still_cancels_uniform_drift_in_resonant_medium():
 @pytest.mark.parametrize("ref", [None, (47.0, 59.0), (5.0, 155.0)])
 def test_resonance_shift_error_matches_prediction(ref):
     extra = {} if ref is None else {"ref_f1": ref[0], "ref_f2": ref[1]}
-    cfg = replace(CLEAN, res_shift=5.0, **RESONANCE, **extra)
+    cfg = replace(CLEAN, res_drift=shift_drift(5.0), **RESONANCE, **extra)
     rel = run(cfg).stats.max_abs / BASE.input_range**2
     assert rel == pytest.approx(abs(predicted_error(cfg)), rel=0.15)
 
 
 def test_reference_near_resonance_is_worse_than_none():
     def bits(**kw):
-        return run(replace(CLEAN, res_shift=5.0, **RESONANCE, **kw)).stats.effective_bits
+        return run(replace(CLEAN, res_drift=shift_drift(5.0), **RESONANCE, **kw)).stats.effective_bits
 
     near_data = bits(ref_f1=5.0, ref_f2=68.0)  # readout 73 Hz, 1 Hz from data, far from peak
     plain = bits()
@@ -228,5 +234,36 @@ def test_reference_near_resonance_is_worse_than_none():
 
 
 def test_calibration_ignores_post_calibration_drift():
-    res = run(replace(BASE, chi2_drift=0.05, res_shift=5.0, **RESONANCE))
+    res = run(replace(BASE, chi2_drift=0.05, res_drift=shift_drift(5.0), **RESONANCE))
     assert res.calibration_scale == pytest.approx(run(replace(BASE, **RESONANCE)).calibration_scale)
+
+
+@pytest.mark.parametrize("drift", [(0.0, 0.1, 0.0), (0.0, 0.0, 0.1), (3.0, -0.1, 0.1)])
+def test_multi_resonance_drift_matches_prediction(drift):
+    cfg = replace(CLEAN, res_drift=(drift,) * 3, **MULTI_RESONANCE, **NEAR_REFERENCE)
+    plain = replace(cfg, ref_f1=None, ref_f2=None)
+    for c in (cfg, plain):
+        rel = run(c).stats.max_abs / BASE.input_range**2
+        assert rel == pytest.approx(abs(predicted_error(c)), rel=0.15)
+
+
+def test_width_and_strength_drift_reach_far_from_peaks():
+    # Data at 72 Hz is 3 half-widths below the 120 Hz resonance, yet tail changes matter.
+    for drift in [(0.0, 0.1, 0.0), (0.0, 0.0, 0.1)]:
+        plain = run(replace(CLEAN, res_drift=(drift,) * 3, **MULTI_RESONANCE))
+        near = run(replace(CLEAN, res_drift=(drift,) * 3, **MULTI_RESONANCE, **NEAR_REFERENCE))
+        assert plain.stats.effective_bits < 7
+        assert near.stats.effective_bits > plain.stats.effective_bits + 4
+
+
+def test_static_multi_resonance_is_calibrated_out():
+    assert run(replace(CLEAN, **MULTI_RESONANCE)).stats.rmse < 1e-9
+    assert run(replace(CLEAN, **MULTI_RESONANCE, **NEAR_REFERENCE)).stats.rmse < 1e-9
+
+
+def test_missing_drift_entries_mean_no_drift():
+    cfg = replace(CLEAN, res_drift=((5.0, 0.0, 0.0),), **MULTI_RESONANCE)
+    explicit = replace(cfg, res_drift=((5.0, 0.0, 0.0), (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)))
+    for f in (73.0, 120.0, 290.0):
+        assert cfg.chi2_gain(f) == explicit.chi2_gain(f)
+    assert abs(cfg.chi2_gain(120.0) / cfg.chi2_gain(120.0, drifted=False) - 1) > 0.01

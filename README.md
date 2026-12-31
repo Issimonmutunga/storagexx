@@ -155,16 +155,41 @@ controls), not an efficient multiplier.
 
 ## Public site (GitHub Pages)
 
-**https://issimonmutunga.github.io/storagexx/** is a beginner-friendly explainer. It shows the
-reference run's results and scorecard, and it can train the search live in the visitor's
-browser. Live training runs the *same* storagexx Python package through
-[Pyodide](https://pyodide.org) in a Web Worker: no server, nothing uploaded, and progress
-saved in the browser's IndexedDB.
+**https://issimonmutunga.github.io/storagexx/** is one quiet screen. It shows the best
+precision reached so far (bits that survive drift, out of 16) and the calibration values
+behind it, plus one button: **Lend this device**. Any phone or laptop that presses it continues
+the calibration locally, then shows what its resources added ("Your resources brought this
+closer."). The full explainer and study live on [`lab.html`](site/lab.html).
 
-- Source: [`site/`](site/). Deployed by [`.github/workflows/pages.yml`](.github/workflows/pages.yml),
-  which runs the tests, builds the wheel and publishes `site/` plus the wheel.
+**How a session works.**
+
+1. The run so far is written out as a plain-text **run file**: the environment, the score
+   formula, the best setup, the top setups, the best score after each session, and the
+   previous plans and what they gained.
+2. A **planner** reads it and writes the next plan. If the visitor has saved a free
+   [Groq](https://console.groq.com/keys) API key, an LLM on Groq writes the plan. Otherwise a
+   simple planner on the device does. It refines around the best setup and widens the search
+   after two sessions in a row with no gain.
+3. The device runs the plan with the same storagexx engine (Pyodide in a Web Worker) for up
+   to three minutes, then merges the setups it found into the run.
+
+The LLM writes a **plan, not code**: a focus region (frequency range, windows, drive and ADC
+ranges, reference on or off), a mutation rate, a population size, a number of rounds and up
+to eight seed setups. `storagexx.discovery.plan.Plan.from_dict` clamps every field to the
+search space and drops anything malformed, so a bad reply can only waste a session. It cannot
+run code on the visitor's device.
+
+**Storage and privacy.** The run is kept in the browser's `localStorage`. The settings sheet
+(the menu at top right) saves it as a `.txt` run file and loads it on another device, so a
+run can move from laptop to phone. A Groq key is stored only in that browser and sent only to
+`api.groq.com`. The site has no server and never commits or collects a key.
+
+- Source: [`site/`](site/) (`index.html`, `main.js`, `planner.js`, `main.css`, plus
+  `lab.html`/`app.js` for the explainer, and `worker.js` for the engine). Deployed by
+  [`.github/workflows/pages.yml`](.github/workflows/pages.yml), which runs the tests,
+  builds the wheel and publishes `site/` plus the wheel.
 - Reference data: `site/data/reference.json`, exported from a local discovery run with
-  `python scripts/build_reference.py`. Re-export and push to update it.
+  `python scripts/build_reference.py`. A fresh visitor's run starts from it.
 - Preview locally: build the wheel into `site/` (`pip wheel . --no-deps -w site`), write
   `site/wheel.json` as `{"wheel": "<filename>"}`, then run
   `python -m http.server 8001 --directory site`.
@@ -233,6 +258,38 @@ well off the peak, within 1–2 Hz of each other. This is a real trade-off: the 
 frequency is also the least stable. A single Lorentzian resonance in a medium whose loss and
 response are otherwise ideal is still a simplification; real media have several resonances,
 loss and phase matching.
+
+**Several resonances that drift in position, width and strength.** The medium now carries
+three resonances (120 Hz at 3×, 200 Hz at 4×, 290 Hz at 2× the background; half-widths 15,
+20 and 25 Hz). After calibration each can move, broaden or narrow, and strengthen or weaken.
+Severity 1 means up to 5 Hz of movement and ±10% in width and strength. Each candidate is
+scored on its worst of six drift corners (all up, all down, four random). Same command, 120
+generations per setting:
+
+| Severity | 0 | 0.25 | 0.5 | 1 | 2 |
+|---|---|---|---|---|---|
+| Best bits under drift, calibration only | 5.1 | 4.9 | 4.7 | 4.4 | 4.0 |
+| Best bits under drift, with reference | 13.3 | 11.5 | 11.3 | 11.4 | 11.0 |
+| Data / reference readout of the best setup (Hz) | 114 / 100 | 75 / 76 | 60 / 61 | 50 / 49 | 35 / 34 |
+
+The drift criterion still passes at every severity, with about 11 bits. As drift grows, the
+search moves both readouts steadily lower and away from all three peaks, and keeps them
+within a hertz of each other.
+
+Each kind of drift on its own (severity 1):
+
+| Only this drifts | Calibration only | With reference | Best data / reference readout |
+|---|---|---|---|
+| Width ±10% | 4.8 bits | 13.4 bits | 195 / 205 Hz |
+| Strength ±10% | 4.5 bits | 13.1 bits | 200 / 201 Hz |
+| Position ±5 Hz | 4.8 bits | 5.1 bits | 179 / 187 Hz |
+
+Width and strength drift scale both readouts almost equally, so a reference next to the data
+readout cancels them, even on a peak. In the position-only run the search did not find a
+working reference setup: it stayed near the 200 Hz peak, and none of its top 50 setups used a
+reference. The combined runs above do find off-peak setups at about 11 bits, so this run most
+likely stalled in a local optimum rather than showing that position drift cannot be
+cancelled. A longer or reseeded search should tell which.
 
 | Endpoint | Purpose |
 |---|---|

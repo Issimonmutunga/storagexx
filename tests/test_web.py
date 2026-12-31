@@ -63,3 +63,17 @@ def test_new_run_validation(client):
     assert status["run"]["id"] == rid and status["run"]["environment"]["noise_std"] == 0.01
     assert client.post("/api/runs", json={"environment": {"bogus": 1}}).status_code == 422
     assert client.get("/api/generations?run_id=9999").status_code == 404
+
+
+def test_new_run_accepts_resonances(client):
+    r = client.post("/api/runs", json={
+        "environment": {"resonances": [[120, 15, 3], [200, 20, 4]], "res_shift": 5,
+                        "res_width_drift": 0.1, "n_trials": 8},
+        "weights": {},
+    })
+    assert r.status_code == 200, r.text
+    runs = client.get("/api/runs").json()
+    env = runs[0]["environment"] if isinstance(runs, list) else runs["runs"][0]["environment"]
+    assert env["resonances"] == [[120.0, 15.0, 3.0], [200.0, 20.0, 4.0]]
+    bad = client.post("/api/runs", json={"environment": {"resonances": [[1, 2]]}, "weights": {}})
+    assert bad.status_code == 422

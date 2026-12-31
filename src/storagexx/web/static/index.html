@@ -88,8 +88,10 @@
             <label>χ3 parasitic nonlinearity <input name="chi3" type="number" step="0.01" value="0.05"></label>
             <label>Detector noise σ <input name="noise_std" type="number" step="0.005" value="0.02"></label>
             <label>χ2 drift (fraction) <input name="drift" type="number" step="0.01" value="0.05"></label>
-            <label>χ2 resonance strength at 200 Hz (0 = flat) <input name="res_strength" type="number" step="0.5" min="0" value="0"></label>
-            <label>Resonance drift (Hz, either way) <input name="res_shift" type="number" step="1" min="0" value="0"></label>
+            <label>Material <select name="medium"><option value="flat" selected>Flat (no resonance)</option><option value="one">One resonance (200 Hz)</option><option value="three">Three resonances (120, 200, 290 Hz)</option></select></label>
+            <label>Resonances move by (Hz, either way) <input name="res_shift" type="number" step="1" min="0" value="0"></label>
+            <label>Resonance width drift (%) <input name="res_width_pct" type="number" step="1" min="0" value="0"></label>
+            <label>Resonance strength drift (%) <input name="res_strength_pct" type="number" step="1" min="0" value="0"></label>
           </fieldset>
           <fieldset>
             <legend>Fitness weights</legend>

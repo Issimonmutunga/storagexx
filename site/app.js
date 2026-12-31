@@ -418,11 +418,13 @@ $("dl-json").addEventListener("click", () => {
 for (const b of document.querySelectorAll("[data-tab]")) b.addEventListener("click", () => setTab(b.dataset.tab));
 $("engine-start").addEventListener("click", startOrPause);
 $("engine-reset").addEventListener("click", () => resetLive());
+const MEDIA = { flat: [], one: [[200, 20, 4]], three: [[120, 15, 3], [200, 20, 4], [290, 25, 2]] };
+const mediumEnv = (fd, n) => ({ resonances: MEDIA[fd.get("medium")] ?? [], res_shift: n("res_shift"), res_width_drift: n("res_width_pct") / 100, res_strength_drift: n("res_strength_pct") / 100 });
 $("env-form").addEventListener("submit", (ev) => {
   ev.preventDefault();
   const fd = new FormData(ev.target), n = (k) => Number(fd.get(k));
   resetLive(
-    { chi1: n("chi1"), chi2: n("chi2"), chi3: n("chi3"), noise_std: n("noise_std"), drift: n("drift"), res_strength: n("res_strength"), res_shift: n("res_shift") },
+    { chi1: n("chi1"), chi2: n("chi2"), chi3: n("chi3"), noise_std: n("noise_std"), drift: n("drift"), ...mediumEnv(fd, n) },
     { latency: n("latency"), energy: n("energy"), drift: n("w_drift") },
   );
 });
@@ -430,73 +432,81 @@ $("env-form").addEventListener("submit", (ev) => {
 
 const DRIFT_PASS = 6;
 
+const resGain = (res, f, k = 0, unit = null) => res.reduce((g, [f0, w, R]) => {
+  const sh = unit ? k * unit.res_shift : 0, dw = unit ? k * unit.res_width_drift : 0, ds = unit ? k * unit.res_strength_drift : 0;
+  const x = (f - f0 - sh) / (w * (1 + dw));
+  return g + (R * (1 + ds)) / (1 + x * x);
+}, 1);
+
 function renderResonanceShape(study) {
-  const c = $("res-shape"), L = study.levels;
-  const R = study.res_strength, f0 = study.res_freq, w = study.res_linewidth;
+  const c = $("res-shape"), L = study.levels, res = study.resonances;
   const lastRef = [...L].reverse().find((l) => l.best_ref);
-  const shift = lastRef ? lastRef.shift : 0;
-  const gain = (f, sh = 0) => 1 + R / (1 + ((f - f0 - sh) / w) ** 2);
+  const k = lastRef ? lastRef.severity : 0;
   const f = frame(c, "Frequency of the mixed wave, Hz", "Mixing strength");
-  const xMax = 320, yT = niceTicks(0, 1 + R, 3), yMax = yT[yT.length - 1];
+  const xMax = 320, peak = Math.max(...Array.from({ length: 321 }, (_, x) => Math.max(resGain(res, x), resGain(res, x, k, study.unit))));
+  const yT = niceTicks(0, peak, 3), yMax = yT[yT.length - 1];
   const xs = (x) => f.m.left + (x / xMax) * f.iw, ys = (y) => f.m.top + f.ih - (y / yMax) * f.ih;
   axes(f, xs, ys, [0, 80, 160, 240, 320], yT, (v) => fmt(v, 0), (v) => `${fmt(v, 0)}×`);
-  const curve = (sh) => Array.from({ length: 321 }, (_, x) => `${x ? "L" : "M"}${xs(x).toFixed(1)},${ys(gain(x, sh)).toFixed(1)}`).join("");
+  const curve = (kk) => Array.from({ length: 321 }, (_, x) => `${x ? "L" : "M"}${xs(x).toFixed(1)},${ys(resGain(res, x, kk, study.unit)).toFixed(1)}`).join("");
   el("path", { d: curve(0), fill: "none", stroke: "var(--text-secondary)", "stroke-width": 2 }, f.svg);
-  if (shift) el("path", { d: curve(shift), fill: "none", stroke: "var(--text-secondary)", "stroke-width": 2, "stroke-dasharray": "4 4" }, f.svg);
-  el("text", { x: f.m.left + f.iw, y: f.m.top + 10, "text-anchor": "end", class: "label" }, f.svg).textContent = shift ? `At calibration (solid), moved ${shift} Hz (dashed)` : "At calibration";
+  if (k) el("path", { d: curve(k), fill: "none", stroke: "var(--text-secondary)", "stroke-width": 2, "stroke-dasharray": "4 4" }, f.svg);
+  el("text", { x: f.m.left + f.iw, y: f.m.top + 10, "text-anchor": "end", class: "label" }, f.svg).textContent = k ? `At calibration (solid); one possible drift at severity ${fmt(k, 0)} (dashed)` : "At calibration";
   if (lastRef) {
-    const marks = [{ x: lastRef.best_ref.data_hz, name: "data", color: "var(--series-1)" }, { x: lastRef.best_ref.ref_hz, name: "reference", color: "var(--series-1)" }];
+    const marks = [{ x: lastRef.best_ref.data_hz, name: "data" }, { x: lastRef.best_ref.ref_hz, name: "reference" }].sort((p, q) => p.x - q.x);
     marks.forEach((m, i) => {
-      el("line", { x1: xs(m.x), x2: xs(m.x), y1: f.m.top, y2: f.m.top + f.ih, stroke: m.color, "stroke-width": 2, "stroke-dasharray": i ? "2 3" : null }, f.svg);
-      el("text", { x: xs(m.x) + (i ? 6 : -6), y: f.m.top + 12 + i * 14, "text-anchor": i ? "start" : "end", class: "label" }, f.svg).textContent = `${m.name} ${m.x} Hz`;
+      el("line", { x1: xs(m.x), x2: xs(m.x), y1: f.m.top, y2: f.m.top + f.ih, stroke: "var(--series-1)", "stroke-width": 2, "stroke-dasharray": m.name === "reference" ? "2 3" : null }, f.svg);
+      el("text", { x: xs(m.x) + (i ? 6 : -6), y: f.m.top + 26 + i * 14, "text-anchor": i ? "start" : "end", class: "label" }, f.svg).textContent = `${m.name} ${m.x} Hz`;
     });
-    $("res-shape-caption").textContent = `Grey: how strongly the material mixes waves at each frequency. Blue lines: where the most drift-robust setup at the largest movement (${shift} Hz) reads out its answer and its reference.`;
+    $("res-shape-caption").textContent = `Grey: how strongly the material mixes waves at each frequency, with resonances at ${res.map((r) => `${r[0]} Hz`).join(", ")}. Blue lines: where the most drift-robust setup at the highest severity reads out its answer and its reference.`;
   }
 }
 
+const isNearPeak = (study, hz) => study.resonances.some(([f0, w]) => Math.abs(hz - f0) <= 2 * w);
+
 function copeText(study, readouts) {
-  const near = (l) => Math.abs(l.best_ref.data_hz - study.res_freq) <= 2 * study.res_linewidth;
-  const still = readouts.find((l) => l.shift === 0);
-  const moving = readouts.filter((l) => l.shift > 0);
-  const away = moving.filter((l) => !near(l));
+  const still = readouts.find((l) => l.severity === 0);
+  const moving = readouts.filter((l) => l.severity > 0);
+  const away = moving.filter((l) => !isNearPeak(study, l.best_ref.data_hz) && !isNearPeak(study, l.best_ref.ref_hz));
   const parts = [];
-  if (still && near(still)) parts.push(`when the resonance holds still, the search reads out right on the peak (${still.best_ref.data_hz} Hz) to use its extra strength, reaching <b>${fmt(still.ref_drift_bits, 1)} bits</b>`);
-  if (moving.length) parts.push(`once the peak can move, even by ${fmt(moving[0].shift, 0)} Hz, it ${away.length === moving.length ? "moves both readouts off the peak" : `moves both readouts off the peak in ${away.length} of ${moving.length} cases`} (${moving.map((l) => `${l.best_ref.data_hz} Hz`).join(", ")}), where a moving peak changes little, and keeps the reference within ${Math.max(...moving.map((l) => l.best_ref.spacing_hz))} Hz of the data readout`);
+  if (still) parts.push(isNearPeak(study, still.best_ref.data_hz) ? `with no resonance drift, the search reads out on a peak (${still.best_ref.data_hz} Hz) to use its extra strength, reaching <b>${fmt(still.ref_drift_bits, 1)} bits</b>` : `with no resonance drift it reads out at ${still.best_ref.data_hz} Hz (${fmt(still.ref_drift_bits, 1)} bits)`);
+  if (moving.length) parts.push(`once the resonances can drift, it ${away.length === moving.length ? "keeps both readouts off every peak" : `keeps both readouts off every peak in ${away.length} of ${moving.length} cases`} (${moving.map((l) => `${l.best_ref.data_hz} Hz`).join(", ")}) and keeps the reference within ${Math.max(...moving.map((l) => l.best_ref.spacing_hz))} Hz of the data readout`);
   return parts.join("; ");
 }
+
+const COMPONENT_NAMES = { position: "Resonances move only", width: "Widths change only", strength: "Strengths change only" };
 
 function renderDispersion() {
   const study = state.dispersion, c = $("disp-chart");
   if (!study?.levels?.length) { $("dispersion").hidden = true; return; }
   renderResonanceShape(study);
-  const L = study.levels;
+  const L = study.levels, u = study.unit;
   $("disp-legend").innerHTML = `<span><i class="dot" style="background:var(--series-1)"></i>With reference channel</span><span><i class="dot" style="background:var(--series-2)"></i>Calibration only</span><span><i style="background:var(--axis)"></i>Pass mark (${DRIFT_PASS} bits)</span>`;
-  const f = frame(c, "How far the resonance moves after calibration, Hz", "Precision under drift, bits");
-  const series = [{ key: "ref_drift_bits", color: "var(--series-1)", name: "Reference" }, { key: "plain_drift_bits", color: "var(--series-2)", name: "Calibration" }];
-  const xMax = Math.max(...L.map((l) => l.shift));
+  const f = frame(c, "Drift severity (1 = move 5 Hz, width and strength ±10%)", "Precision under drift, bits");
+  const series = [{ key: "ref_drift_bits", color: "var(--series-1)" }, { key: "plain_drift_bits", color: "var(--series-2)" }];
+  const xMax = Math.max(...L.map((l) => l.severity));
   const vals = L.flatMap((l) => [l.ref_drift_bits, l.plain_drift_bits]).filter((v) => v != null).concat([0, DRIFT_PASS]);
   const yT = niceTicks(0, Math.max(...vals)), yMax = yT[yT.length - 1];
-  // Square-root x axis: small movements matter most.
   const xs = (x) => f.m.left + Math.sqrt(x / xMax) * f.iw;
   const ys = (y) => f.m.top + f.ih - (y / yMax) * f.ih;
-  axes(f, xs, ys, L.map((l) => l.shift), yT, (v) => fmt(v, 0), (v) => fmt(v, 0));
+  axes(f, xs, ys, L.map((l) => l.severity), yT, (v) => fmt(v, v % 1 ? 2 : 0), (v) => fmt(v, 0));
   el("line", { x1: f.m.left, x2: f.m.left + f.iw, y1: ys(DRIFT_PASS), y2: ys(DRIFT_PASS), stroke: "var(--axis)", "stroke-dasharray": "4 4" }, f.svg);
   el("text", { x: f.m.left + f.iw + 6, y: ys(DRIFT_PASS) + 4, class: "axis-title" }, f.svg).textContent = "Pass mark";
   const lastY = {};
   for (const s of series) {
     const pts = L.filter((l) => l[s.key] != null);
-    el("path", { d: pts.map((l, i) => `${i ? "L" : "M"}${xs(l.shift).toFixed(1)},${ys(l[s.key]).toFixed(1)}`).join(""), fill: "none", stroke: s.color, "stroke-width": 2, "stroke-linejoin": "round" }, f.svg);
-    for (const l of pts) el("circle", { cx: xs(l.shift), cy: ys(l[s.key]), r: 4.5, fill: s.color, stroke: "var(--surface-1)", "stroke-width": 2 }, f.svg);
+    el("path", { d: pts.map((l, i) => `${i ? "L" : "M"}${xs(l.severity).toFixed(1)},${ys(l[s.key]).toFixed(1)}`).join(""), fill: "none", stroke: s.color, "stroke-width": 2, "stroke-linejoin": "round" }, f.svg);
+    for (const l of pts) el("circle", { cx: xs(l.severity), cy: ys(l[s.key]), r: 4.5, fill: s.color, stroke: "var(--surface-1)", "stroke-width": 2 }, f.svg);
     if (pts.length) lastY[s.key] = ys(pts[pts.length - 1][s.key]);
   }
   let yr = lastY.ref_drift_bits, yp = lastY.plain_drift_bits;
   if (yr != null && yp != null && Math.abs(yr - yp) < 14) { const mid = (yr + yp) / 2; yr = mid - 7; yp = mid + 7; }
   if (yr != null) el("text", { x: f.m.left + f.iw + 6, y: yr + 4, class: "label" }, f.svg).textContent = "Reference";
   if (yp != null) el("text", { x: f.m.left + f.iw + 6, y: yp + 4, class: "label" }, f.svg).textContent = "Calibration";
-  const tip = (l) => `<b>Resonance moves ${fmt(l.shift, 0)} Hz</b>${row("With reference", `${fmt(l.ref_drift_bits, 2)} bits`)}${row("Calibration only", `${fmt(l.plain_drift_bits, 2)} bits`)}${l.best_ref ? row("Readouts (data / reference)", `${l.best_ref.data_hz} / ${l.best_ref.ref_hz} Hz`) : ""}${row("Top setups using a reference", `${Math.round((l.ref_share_top50 ?? 0) * 100)}%`)}${row("Setups tested", fmtInt(l.evaluations))}`;
+  const sevText = (k) => `move ${fmt(k * u.res_shift, 1)} Hz, width ±${fmt(k * u.res_width_drift * 100, 0)}%, strength ±${fmt(k * u.res_strength_drift * 100, 0)}%`;
+  const tip = (l) => `<b>Severity ${fmt(l.severity, 2)}</b><div class="muted small">${sevText(l.severity)}</div>${row("With reference", `${fmt(l.ref_drift_bits, 2)} bits`)}${row("Calibration only", `${fmt(l.plain_drift_bits, 2)} bits`)}${l.best_ref ? row("Readouts (data / reference)", `${l.best_ref.data_hz} / ${l.best_ref.ref_hz} Hz`) : ""}${row("Top setups using a reference", `${Math.round((l.ref_share_top50 ?? 0) * 100)}%`)}${row("Setups tested", fmtInt(l.evaluations))}`;
   L.forEach((l, i) => {
-    const x0 = i ? (xs(L[i - 1].shift) + xs(l.shift)) / 2 : f.m.left;
-    const x1 = i < L.length - 1 ? (xs(l.shift) + xs(L[i + 1].shift)) / 2 : f.m.left + f.iw;
+    const x0 = i ? (xs(L[i - 1].severity) + xs(l.severity)) / 2 : f.m.left;
+    const x1 = i < L.length - 1 ? (xs(l.severity) + xs(L[i + 1].severity)) / 2 : f.m.left + f.iw;
     const hit = el("rect", { x: x0, y: f.m.top, width: Math.max(1, x1 - x0), height: f.ih, fill: "transparent" }, f.svg);
     hit.addEventListener("mousemove", (ev) => showTip(tip(l), ev.clientX, ev.clientY));
     hit.addEventListener("mouseleave", hideTip);
@@ -504,9 +514,13 @@ function renderDispersion() {
   const firstFail = L.find((l) => (l.ref_drift_bits ?? 0) < DRIFT_PASS);
   const last = L[L.length - 1];
   const readouts = L.filter((l) => l.best_ref);
-  $("disp-finding").innerHTML = `Without a reference channel, precision under drift stays near <b>${fmt(Math.max(...L.map((l) => l.plain_drift_bits ?? 0)), 1)} bits</b>. With one, it ${firstFail ? `falls below the pass mark once the resonance moves ${fmt(firstFail.shift, 0)} Hz (<b>${fmt(firstFail.ref_drift_bits, 1)} bits</b>)` : `passes at every movement tested, still <b>${fmt(last.ref_drift_bits, 1)} bits</b> at ${fmt(last.shift, 0)} Hz`}. How it copes: ${copeText(study, readouts)}. A reference placed on the side of the peak does worse than no reference at all, because it drifts more than the data does (Experiment 001).`;
-  $("disp-caption").textContent = `Best precision under drift found by the search (${fmtInt(study.generations)} rounds per setting). Chi2 also drifts ±${Math.round(study.drift * 100)}% overall at every setting.`;
-  $("disp-table").innerHTML = `<table class="data"><thead><tr><th class="num">Resonance moves, Hz</th><th class="num">With reference, bits</th><th class="num">Calibration only, bits</th><th class="num">Data / reference readout, Hz</th><th class="num">Top setups with reference</th></tr></thead><tbody>${L.map((l) => `<tr><td class="num">${fmt(l.shift, 0)}</td><td class="num">${fmt(l.ref_drift_bits, 2)}</td><td class="num">${fmt(l.plain_drift_bits, 2)}</td><td class="num">${l.best_ref ? `${l.best_ref.data_hz} / ${l.best_ref.ref_hz}` : "—"}</td><td class="num">${Math.round((l.ref_share_top50 ?? 0) * 100)}%</td></tr>`).join("")}</tbody></table>`;
+  const comps = study.components ?? [];
+  const worstComp = comps.length ? comps.reduce((p, q) => ((q.plain_drift_bits ?? 99) < (p.plain_drift_bits ?? 99) ? q : p)) : null;
+  $("disp-finding").innerHTML = `Without a reference channel, precision under drift is at most <b>${fmt(Math.max(...L.map((l) => l.plain_drift_bits ?? 0)), 1)} bits</b>, and falls as the resonances drift more. With one, it ${firstFail ? `falls below the pass mark at severity ${fmt(firstFail.severity, 2)} (<b>${fmt(firstFail.ref_drift_bits, 1)} bits</b>)` : `passes at every severity tested, still <b>${fmt(last.ref_drift_bits, 1)} bits</b> at ${fmt(last.severity, 0)} (${sevText(last.severity)})`}. How it copes: ${copeText(study, readouts)}.${worstComp ? ` Taken one at a time, <b>${COMPONENT_NAMES[worstComp.component].toLowerCase()}</b> hurts a setup without a reference most (${fmt(worstComp.plain_drift_bits, 1)} bits): changes in width and strength spread far beyond the peaks, through their tails.` : ""}`;
+  $("disp-caption").textContent = `Best precision under drift found by the search (${fmtInt(study.generations)} rounds per setting, worst of ${study.drift_scenarios} drift scenarios each). Chi2 also drifts ±${Math.round(study.drift * 100)}% overall.`;
+  const rowsHtml = L.map((l) => `<tr><td>Severity ${fmt(l.severity, 2)}</td><td class="num">${fmt(l.ref_drift_bits, 2)}</td><td class="num">${fmt(l.plain_drift_bits, 2)}</td><td class="num">${l.best_ref ? `${l.best_ref.data_hz} / ${l.best_ref.ref_hz}` : "—"}</td></tr>`)
+    .concat(comps.map((l) => `<tr><td>${COMPONENT_NAMES[l.component]} (severity 1)</td><td class="num">${fmt(l.ref_drift_bits, 2)}</td><td class="num">${fmt(l.plain_drift_bits, 2)}</td><td class="num">${l.best_ref ? `${l.best_ref.data_hz} / ${l.best_ref.ref_hz}` : "—"}</td></tr>`)).join("");
+  $("disp-table").innerHTML = `<table class="data"><thead><tr><th>Drift</th><th class="num">With reference, bits</th><th class="num">Calibration only, bits</th><th class="num">Data / reference readout, Hz</th></tr></thead><tbody>${rowsHtml}</tbody></table>`;
 }
 
 let resizeTimer;

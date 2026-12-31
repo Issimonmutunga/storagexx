@@ -48,7 +48,9 @@ jobs:
           BUILD=${GITHUB_SHA::12}
           echo "{\"wheel\": \"$WHEEL\", \"build\": \"$BUILD\"}" > _site/wheel.json
           # Cache-bust page assets so each deploy is picked up immediately.
-          sed -i "s|href=\"style.css\"|href=\"style.css?v=$BUILD\"|; s|src=\"app.js\"|src=\"app.js?v=$BUILD\"|" _site/index.html
+          sed -i "s|href=\"main.css\"|href=\"main.css?v=$BUILD\"|; s|src=\"main.js\"|src=\"main.js?v=$BUILD\"|" _site/index.html
+          sed -i "s|from \"./planner.js\"|from \"./planner.js?v=$BUILD\"|" _site/main.js
+          sed -i "s|href=\"style.css\"|href=\"style.css?v=$BUILD\"|; s|src=\"app.js\"|src=\"app.js?v=$BUILD\"|" _site/lab.html
           touch _site/.nojekyll
           ls -la _site _site/data
       - uses: actions/upload-pages-artifact@v3

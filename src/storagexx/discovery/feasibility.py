@@ -162,8 +162,9 @@ def assess(evals: list[dict[str, Any]], generations: list[dict[str, Any]]) -> di
             "best": best,
         },
         "caveat": "Idealised simulation: instantaneous, lossless point medium; no dispersion, "
-                  "phase matching or fabrication variance. Dispersion, if set, is a single "
-                  "Lorentzian chi2 resonance; a reference channel cancels drift only to the "
+                  "phase matching or fabrication variance. Dispersion, if set, is a sum of "
+                  "Lorentzian chi2 resonances whose drift is sampled at a few corner "
+                  "scenarios; a reference channel cancels drift only to the "
                   "extent it is the same at the data and reference frequencies. Not "
                   "experimental evidence.",
     }

@@ -99,18 +99,24 @@ class Trainer:
 
 
 class RunRequest(BaseModel):
-    environment: dict[str, float] = {}
+    environment: dict[str, Any] = {}
     weights: dict[str, float] = {}
     note: str = ""
 
 
-def _filter(cls: type, values: dict[str, float]) -> dict[str, Any]:
+def _filter(cls: type, values: dict[str, Any]) -> dict[str, Any]:
     allowed = {f.name: f.type for f in fields(cls)}
     out: dict[str, Any] = {}
     for k, v in values.items():
         if k not in allowed:
             raise HTTPException(422, f"unknown parameter: {k}")
-        out[k] = int(v) if k in ("n_trials", "seed") else float(v)
+        if k == "resonances":
+            try:
+                out[k] = tuple((float(f), float(w), float(r)) for f, w, r in v)
+            except (TypeError, ValueError) as err:
+                raise HTTPException(422, "resonances must be [[freq, width, strength], ...]") from err
+            continue
+        out[k] = int(v) if k in ("n_trials", "seed", "drift_scenarios") else float(v)
     return out
 
 

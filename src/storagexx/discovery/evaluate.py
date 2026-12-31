@@ -1,12 +1,16 @@
 """Evaluate a candidate configuration under a fixed, realistic environment.
 
-Each evaluation runs the Experiment 001 pipeline four times:
+Each evaluation runs the Experiment 001 pipeline on:
 
 1. **nominal** — environment noise, ADC and nonlinearities, calibrated at nominal chi2;
-2. **drift +/-** — chi2 off by ``+/- drift`` with calibration left at nominal. In a resonant
-   medium (``res_strength > 0``) the resonance also moves by ``+/- res_shift`` hertz; every
-   sign combination is tried and the worst kept. The shift changes chi2 most near the peak, so
-   a reference channel cancels it only where the drift is alike at both readouts;
+2. **drift scenarios** — the medium as it might be later, with calibration left at nominal.
+   In a flat medium: chi2 off by ``+/- drift``. In a resonant medium every resonance may also
+   move (``res_shift`` Hz) and change width and strength (``res_width_drift``,
+   ``res_strength_drift`` fractions), each in either direction. The scenarios are corners of
+   that box: all parameters up, all down, and ``drift_scenarios - 2`` random corners with
+   independent signs per resonance (fixed by the seed, so every candidate faces the same
+   ones). The worst scenario counts. A reference channel cancels the drift only where it is
+   alike at both readouts;
 3. **null control** — the same configuration in a linear medium (chi2 = 0).
 
 The null control guards the search itself: a candidate whose readout still produces ``a*b``
@@ -35,27 +39,61 @@ class Environment:
     chi3: float = 0.05  # parasitic third-order response
     noise_std: float = 0.02  # detector noise per sample
     drift: float = 0.05  # fractional chi2 drift between calibration and use
-    # Resonant chi2: chi2(f) = chi2 * (1 + res_strength * Lorentzian(f; res_freq, res_linewidth)).
-    # res_strength = 0 is a flat (non-dispersive) medium. res_shift is how far the resonance
-    # may move between calibration and use (either direction).
-    res_freq: float = 200.0
-    res_linewidth: float = 20.0
-    res_strength: float = 0.0
-    res_shift: float = 0.0
+    # Resonant chi2: chi2(f) = chi2 * (1 + sum_k R_k * Lorentzian(f; f_k, w_k)), one (f_k, w_k, R_k)
+    # per resonance; () is a flat (non-dispersive) medium. How far each resonance may drift
+    # between calibration and use, in either direction:
+    resonances: tuple[tuple[float, float, float], ...] = ()
+    res_shift: float = 0.0  # Hz
+    res_width_drift: float = 0.0  # fraction of the half-width
+    res_strength_drift: float = 0.0  # fraction of the strength
+    drift_scenarios: int = 6
     dt: float = 1e-3
     n_trials: int = 48
     seed: int = 0  # common random numbers: every candidate sees the same noise draws
 
+    def __post_init__(self) -> None:  # JSON gives lists; keep it hashable and comparable
+        object.__setattr__(
+            self, "resonances", tuple(tuple(float(x) for x in r) for r in self.resonances)
+        )
+
     @property
     def chi(self) -> tuple[float, float, float]:
         return (self.chi1, self.chi2, self.chi3)
+
+    @property
+    def resonance_drifts(self) -> bool:
+        return bool(self.resonances) and bool(
+            self.res_shift or self.res_width_drift or self.res_strength_drift
+        )
+
+    def drift_scenarios_list(self) -> list[tuple[float, tuple[tuple[float, float, float], ...]]]:
+        """``(chi2_drift, res_drift)`` pairs to evaluate, worst case taken over them."""
+        if not self.resonance_drifts:
+            return [(s * self.drift, ()) for s in (-1, 1)]
+        n = len(self.resonances)
+        amp = (self.res_shift, self.res_width_drift, self.res_strength_drift)
+
+        def corner(chi_sign: int, signs: np.ndarray) -> tuple:
+            res = tuple(tuple(float(signs[k, j] * amp[j]) for j in range(3)) for k in range(n))
+            return (chi_sign * self.drift, res)
+
+        out = [corner(1, np.ones((n, 3))), corner(-1, -np.ones((n, 3)))]
+        rng = np.random.default_rng(self.seed + 7919)
+        for _ in range(max(0, self.drift_scenarios - 2)):
+            out.append(corner(int(rng.choice([-1, 1])), rng.choice([-1, 1], size=(n, 3))))
+        return out
 
     def to_dict(self) -> dict:
         return asdict(self)
 
     @classmethod
     def from_dict(cls, d: dict) -> Environment:
-        """Build from a stored dict, ignoring keys of retired models (e.g. ``dispersion``)."""
+        """Build from a stored dict, ignoring retired keys (e.g. ``dispersion``) and mapping
+        the single-resonance fields (``res_freq``, ``res_linewidth``, ``res_strength``)."""
+        d = dict(d)
+        if d.get("res_strength") and "resonances" not in d:
+            d["resonances"] = ((d.get("res_freq", 200.0), d.get("res_linewidth", 20.0),
+                                d["res_strength"]),)
         known = cls.__dataclass_fields__
         return cls(**{k: v for k, v in d.items() if k in known})
 
@@ -133,17 +171,13 @@ def evaluate(c: Candidate, env: Environment, weights: Weights) -> Evaluation:
         input_range=c.drive,
         n_trials=env.n_trials,
         seed=env.seed,
-        res_freq=env.res_freq,
-        res_linewidth=env.res_linewidth,
-        res_strength=env.res_strength,
+        resonances=env.resonances,
     )
     if c.use_reference:
         base = replace(base, ref_f1=float(c.fr1), ref_f2=float(c.fr2), ref_amp=c.ref_drive)
     nominal = run(base)
     drift_runs = [
-        run(replace(base, chi2_drift=s * env.drift, res_shift=t * env.res_shift))
-        for s in (-1, 1)
-        for t in ((1, -1) if env.res_strength and env.res_shift else (0,))
+        run(replace(base, chi2_drift=cd, res_drift=rd)) for cd, rd in env.drift_scenarios_list()
     ]
     # Same decoder (calibrated in the real medium), but the chi2 term removed from the physics.
     null = run(replace(base, chi=(env.chi1, 0.0, env.chi3)))

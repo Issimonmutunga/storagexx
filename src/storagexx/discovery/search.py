@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -34,11 +35,15 @@ class EvolutionarySearch:
         pop_size: int = 16,
         n_children: int = 16,
         seed: int = 0,
+        mutation_rate: float = 0.3,
+        focus: Callable[[Candidate], Candidate] | None = None,
     ) -> None:
         self.env = env or Environment()
         self.weights = weights or Weights()
         self.pop_size = pop_size
         self.n_children = n_children
+        self.mutation_rate = mutation_rate
+        self.focus = focus or (lambda c: c)
         self.rng = np.random.default_rng(seed)
         self.population: list[Evaluation] = []
         self.generation = 0
@@ -52,6 +57,21 @@ class EvolutionarySearch:
             : self.pop_size
         ]
         self.generation = generation
+
+    def seed_candidates(self, candidates: Iterable[Candidate]) -> list[Evaluation]:
+        """Evaluate given setups (e.g. a plan's suggestions) and let them join the population."""
+        new = []
+        pool = list(self.population)
+        for c in candidates:
+            e, fresh = self._evaluate(self.focus(c))
+            if fresh:
+                new.append(e)
+            pool.append(e)
+        unique = {e.candidate.key(): e for e in pool}
+        self.population = sorted(unique.values(), key=lambda e: e.fitness, reverse=True)[
+            : self.pop_size
+        ]
+        return new
 
     def _evaluate(self, c: Candidate) -> tuple[Evaluation, bool]:
         k = c.key()
@@ -68,13 +88,13 @@ class EvolutionarySearch:
     def step(self) -> GenerationRecord:
         new: list[Evaluation] = []
         if not self.population:
-            candidates = [random_candidate(self.rng) for _ in range(self.pop_size)]
+            candidates = [self.focus(random_candidate(self.rng)) for _ in range(self.pop_size)]
         else:
             candidates = []
             for _ in range(self.n_children):
                 p1, p2 = self._tournament(), self._tournament()
                 child = crossover(p1.candidate, p2.candidate, self.rng)
-                candidates.append(mutate(child, self.rng))
+                candidates.append(self.focus(mutate(child, self.rng, self.mutation_rate)))
         pool = list(self.population)
         for c in candidates:
             e, fresh = self._evaluate(c)

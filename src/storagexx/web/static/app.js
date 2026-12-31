@@ -274,12 +274,14 @@ $("toggle").addEventListener("click", async () => {
   refresh();
 });
 
+const MEDIA = { flat: [], one: [[200, 20, 4]], three: [[120, 15, 3], [200, 20, 4], [290, 25, 2]] };
+const mediumEnv = (fd, n) => ({ resonances: MEDIA[fd.get("medium")] ?? [], res_shift: n("res_shift"), res_width_drift: n("res_width_pct") / 100, res_strength_drift: n("res_strength_pct") / 100 });
 $("new-run").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const fd = new FormData(ev.target);
   const num = (k) => Number(fd.get(k));
   const body = {
-    environment: { chi1: num("chi1"), chi2: num("chi2"), chi3: num("chi3"), noise_std: num("noise_std"), drift: num("drift"), res_strength: num("res_strength"), res_shift: num("res_shift") },
+    environment: { chi1: num("chi1"), chi2: num("chi2"), chi3: num("chi3"), noise_std: num("noise_std"), drift: num("drift"), ...mediumEnv(fd, num) },
     weights: { latency: num("w_latency"), energy: num("w_energy"), drift: num("w_drift") },
     note: String(fd.get("note") || ""),
   };
