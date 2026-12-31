@@ -29,6 +29,27 @@
    "drive": 4.0,
    "adc_bits": 16,
    "use_reference": 1,
+   "fr1": 90,
+   "fr2": 116,
+   "ref_drive": 3.8671008658883044,
+   "rmse": 0.007022865221686811,
+   "latency": 0.5,
+   "energy": 10.192225295639705,
+   "decoder_macs": 1002,
+   "collisions": 0,
+   "null_ratio": 18.555318167390062,
+   "effective_bits": 10.477036884036998,
+   "drift_bits": 10.408525028499469,
+   "fitness": 10.574645281306678,
+   "null_control_ok": 1
+  },
+  {
+   "f1": 100,
+   "f2": 130,
+   "duration": 0.5,
+   "drive": 4.0,
+   "adc_bits": 16,
+   "use_reference": 1,
    "fr1": 88,
    "fr2": 118,
    "ref_drive": 4.0,
@@ -42,6 +63,27 @@
    "null_ratio": 7.983613002661995,
    "null_control_ok": 1,
    "fitness": 10.572649670726618
+  },
+  {
+   "f1": 100,
+   "f2": 130,
+   "duration": 0.5,
+   "drive": 4.0,
+   "adc_bits": 16,
+   "use_reference": 1,
+   "fr1": 90,
+   "fr2": 116,
+   "ref_drive": 3.8238981624747503,
+   "rmse": 0.007053206330565034,
+   "latency": 0.5,
+   "energy": 10.026089320651554,
+   "decoder_macs": 1002,
+   "collisions": 0,
+   "null_ratio": 21.90593389122278,
+   "effective_bits": 10.472561538237724,
+   "drift_bits": 10.403699506478409,
+   "fitness": 10.572208471919485,
+   "null_control_ok": 1
   },
   {
    "f1": 100,
@@ -596,6 +638,27 @@
    "drive": 4.0,
    "adc_bits": 16,
    "use_reference": 1,
+   "fr1": 96,
+   "fr2": 116,
+   "ref_drive": 3.5,
+   "rmse": 0.0074244700259251135,
+   "latency": 0.5,
+   "energy": 8.83999074216267,
+   "decoder_macs": 1002,
+   "collisions": 0,
+   "null_ratio": 29.635422164130432,
+   "effective_bits": 10.390703150774092,
+   "drift_bits": 10.31020400033105,
+   "fitness": 10.497023097901655,
+   "null_control_ok": 1
+  },
+  {
+   "f1": 100,
+   "f2": 130,
+   "duration": 0.5,
+   "drive": 4.0,
+   "adc_bits": 16,
+   "use_reference": 1,
    "fr1": 90,
    "fr2": 122,
    "ref_drive": 3.443681169488755,
@@ -630,27 +693,6 @@
    "null_ratio": 20.802554240871338,
    "null_control_ok": 1,
    "fitness": 10.478631079912667
-  },
-  {
-   "f1": 100,
-   "f2": 130,
-   "duration": 0.5,
-   "drive": 4.0,
-   "adc_bits": 15,
-   "use_reference": 1,
-   "fr1": 88,
-   "fr2": 124,
-   "ref_drive": 3.4107267037346154,
-   "rmse": 0.007704705876033057,
-   "latency": 0.5,
-   "energy": 8.531519065946862,
-   "decoder_macs": 1002,
-   "collisions": 0,
-   "null_ratio": 15.582605940541383,
-   "effective_bits": 10.356792218159157,
-   "drift_bits": 10.270696651429855,
-   "fitness": 10.462684628273333,
-   "null_control_ok": 1
   }
  ],
  "best": {
@@ -660,19 +702,19 @@
   "drive": 4.0,
   "adc_bits": 16,
   "use_reference": 1,
-  "fr1": 88,
-  "fr2": 118,
-  "ref_drive": 4.0,
-  "effective_bits": 10.4854745294081,
-  "drift_bits": 10.413797671528135,
-  "rmse": 0.005057479616168355,
+  "fr1": 90,
+  "fr2": 116,
+  "ref_drive": 3.8671008658883044,
+  "rmse": 0.007022865221686811,
   "latency": 0.5,
-  "energy": 10.93912553282029,
+  "energy": 10.192225295639705,
   "decoder_macs": 1002,
   "collisions": 0,
-  "null_ratio": 7.983613002661995,
-  "null_control_ok": 1,
-  "fitness": 10.572649670726618
+  "null_ratio": 18.555318167390062,
+  "effective_bits": 10.477036884036998,
+  "drift_bits": 10.408525028499469,
+  "fitness": 10.574645281306678,
+  "null_control_ok": 1
  },
  "history": [
   {
@@ -716,12 +758,18 @@
    "fitness": 10.572649670726618,
    "drift_bits": 10.413797671528135,
    "by": "device"
+  },
+  {
+   "at": "2026-12-31T18:04:33+00:00",
+   "fitness": 10.574645281306678,
+   "drift_bits": 10.408525028499469,
+   "by": "device"
   }
  ],
  "totals": {
-  "sessions": 5,
-  "setups": 1253,
-  "seconds": 196.16429999998957
+  "sessions": 6,
+  "setups": 1714,
+  "seconds": 236.60549999999256
  },
  "plans": [
   {
@@ -763,11 +811,19 @@
    "gained": 0.0,
    "setups": 232,
    "focusText": "90-150 Hz, 0.5/1 s, drive 2.00-4.00, 14-16 bits, reference optional"
+  },
+  {
+   "at": "2026-12-31T18:04:33+00:00",
+   "by": "Groq (openai/gpt-oss-120b)",
+   "rationale": "Shift sums, keep short window",
+   "gained": 0.0019956105800602586,
+   "setups": 461,
+   "focusText": "80-140 Hz, 0.5 s, drive 3.50-4.00, 14-16 bits, with reference"
   }
  ],
  "shared": {
-  "rev": 6,
-  "updated": "2026-12-31T17:52:24+00:00"
+  "rev": 7,
+  "updated": "2026-12-31T18:04:33+00:00"
  },
  "scoring": "held-out:101-103x200"
 }
