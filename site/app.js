@@ -1,4 +1,4 @@
-// storagexx study page: the reference run's results and the resonance study (static data).
+// onexx study page: the reference run's results and the resonance study (static data).
 
 const SVG = "http://www.w3.org/2000/svg";
 const $ = (id) => document.getElementById(id);
@@ -270,10 +270,10 @@ function download(name, text, type) {
 $("dl-csv").addEventListener("click", () => {
   const rows = state.reference.sample;
   const csv = [COLUMNS.join(","), ...rows.map((r) => COLUMNS.map((k) => r[k] ?? "").join(","))].join("\n");
-  download("storagexx-reference-sample.csv", csv, "text/csv");
+  download("onexx-reference-sample.csv", csv, "text/csv");
 });
 $("dl-json").addEventListener("click", () => {
-  download("storagexx-reference.json", JSON.stringify(state.reference), "application/json");
+  download("onexx-reference.json", JSON.stringify(state.reference), "application/json");
 });
 
 // ---------- resonance study (static) ----------------------------------------------------------

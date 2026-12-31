@@ -47,6 +47,7 @@ h3 { font-size: 16px; font-weight: 700; letter-spacing: -0.01em; margin-bottom: 
   backdrop-filter: blur(14px); border-bottom: 1px solid rgba(255,255,255,0.18); }
 .brand { display: inline-flex; gap: 8px; align-items: center; font-weight: 700; font-size: 17px; color: var(--text-primary); text-decoration: none; }
 .brand svg { color: var(--text-primary); }
+.brand .logo { width: 22px; height: 22px; flex: none; }
 .nav-links { display: flex; gap: 20px; font-size: 14px; }
 .nav-links a { color: var(--text-primary); opacity: .7; text-decoration: none; font-size: 13px; }
 .nav-links a:hover { opacity: 1; }

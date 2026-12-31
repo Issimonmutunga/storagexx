@@ -1,4 +1,4 @@
-// storagexx: one screen. Press the button, Groq reads the previous run and writes a plan,
+// onexx: one screen. Press the button, Groq reads the previous run and writes a plan,
 // this device runs it, and the calibration moves a little closer.
 import { devicePlan, describeSetup, focusText, groqPlan, parseRunFile, pickModel, runFile } from "./planner.js";
 
@@ -379,7 +379,7 @@ function wire() {
     if (wasPrompt) lend();
   });
   $("key-forget").addEventListener("click", () => { store.del(KEY.groq); store.del(KEY.model); $("groq-key").value = ""; $("key-state").textContent = "Key removed from this device."; });
-  $("save-run").addEventListener("click", () => download(`storagexx-run-${new Date().toISOString().slice(0, 10)}.txt`, runFile(state)));
+  $("save-run").addEventListener("click", () => download(`onexx-run-${new Date().toISOString().slice(0, 10)}.txt`, runFile(state)));
   $("load-run").addEventListener("change", async (ev) => {
     const file = ev.target.files?.[0];
     if (!file) return;

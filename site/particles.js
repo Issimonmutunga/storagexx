@@ -3,7 +3,7 @@
 // particle comes to rest on a point of a word; then it grows again, the cloud re-forms and the
 // particles drift to their places in the next word. Superposition, then a definite answer.
 
-const WORDS = ["storagexx", "a × b"];
+const WORDS = ["onexx", "a × b"];
 const HOLD = 2.6, SWING = 3.2; // seconds resting on a word / scattered between words
 
 const canvas = document.getElementById("word");

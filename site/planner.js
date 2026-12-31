@@ -1,4 +1,4 @@
-// storagexx planner: the run file, the Groq planner and an on-device fallback.
+// onexx planner: the run file, the Groq planner and an on-device fallback.
 //
 // The run file is plain text a person (or a language model) can read, followed by a JSON
 // block a machine can load. It carries a run from session to session and device to device.
@@ -27,7 +27,7 @@ export function runText(state) {
   const b = state.best;
   const env = state.env;
   const lines = [
-    "storagexx run file v1",
+    "onexx run file v1",
     `Continues: ${state.origin}`,
     `Environment (fixed): chi1 ${env.chi1}, chi2 ${env.chi2}, chi3 ${env.chi3}, detector noise ${env.noise_std}, chi2 drift +/-${Math.round(env.drift * 100)}% after calibration.`,
     "Score = worst-case precision in bits (calibrated or drifted, whichever is lower) - 0.5*log2(window s) - 0.1*log2(energy). Higher is better.",
@@ -58,7 +58,7 @@ export function runFile(state) {
 
 export function parseRunFile(text) {
   const i = text.indexOf(STATE_MARK);
-  if (i < 0) throw new Error("This is not a storagexx run file.");
+  if (i < 0) throw new Error("This is not an onexx run file.");
   const state = JSON.parse(text.slice(i + STATE_MARK.length));
   if (state?.version !== 1 || !Array.isArray(state.rows) || !state.best) throw new Error("This run file is damaged or from another version.");
   return state;
@@ -97,7 +97,7 @@ export function devicePlan(state) {
   };
 }
 
-const SYSTEM = `You plan one training session for storagexx, a simulated wave-mixing multiplier. Two numbers ride on two waves through a nonlinear material; a detector reads their product. An evolutionary search tunes the setup on the visitor's own device. You cannot change the physics or the scoring; you decide where the search looks next.
+const SYSTEM = `You plan one training session for onexx, a simulated wave-mixing multiplier. Two numbers ride on two waves through a nonlinear material; a detector reads their product. An evolutionary search tunes the setup on the visitor's own device. You cannot change the physics or the scoring; you decide where the search looks next.
 
 Genes and hard limits:
 - f1, f2: carrier frequencies, integer Hz, 5-160, distinct; (f1+f2)*duration must be a whole number.

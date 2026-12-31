@@ -1,4 +1,7 @@
-# storagexx
+# onexx
+
+*Frequency + data + analogue.* The Python package and repository are still named
+`storagexx`.
 
 A research platform for investigating **emergent computation in electromagnetic systems**:
 whether interacting electromagnetic states can perform useful computation through their own
