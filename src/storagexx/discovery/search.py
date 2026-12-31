@@ -11,6 +11,28 @@ from storagexx.discovery.evaluate import Environment, Evaluation, Weights, evalu
 from storagexx.discovery.space import Candidate, crossover, mutate, random_candidate
 
 
+def robust_seeds(rows: Iterable[dict], n: int = 8) -> list[Candidate]:
+    """The ``n`` most drift-robust distinct setups among evaluation rows (store dicts).
+
+    Used to warm-start a search from setups that held up in a harder environment: a setup
+    robust to several kinds of drift at once is a good starting point for any one of them.
+    Rows that failed their null control are skipped.
+    """
+    ok = [r for r in rows if r.get("null_control_ok", True)]
+    ok.sort(key=lambda r: (r.get("drift_bits") or 0.0, r.get("fitness") or 0.0), reverse=True)
+    seen: set[tuple] = set()
+    out: list[Candidate] = []
+    for r in ok:
+        c = Candidate.from_dict(r)
+        if c.key() in seen:
+            continue
+        seen.add(c.key())
+        out.append(c)
+        if len(out) >= n:
+            break
+    return out
+
+
 @dataclass(frozen=True)
 class GenerationRecord:
     generation: int

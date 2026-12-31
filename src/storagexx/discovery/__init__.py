@@ -8,11 +8,12 @@ can never become the computational mechanism without that showing up in the data
 
 from storagexx.discovery.evaluate import Environment, Evaluation, Weights, evaluate
 from storagexx.discovery.feasibility import assess, pareto_front
-from storagexx.discovery.search import EvolutionarySearch, GenerationRecord
+from storagexx.discovery.search import EvolutionarySearch, GenerationRecord, robust_seeds
 from storagexx.discovery.space import Candidate
 from storagexx.discovery.store import Store
 
 __all__ = [
+    "robust_seeds",
     "Candidate",
     "Environment",
     "Evaluation",

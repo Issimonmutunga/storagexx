@@ -135,11 +135,27 @@ export async function pickModel(key, cached) {
   return PREFERRED_MODELS.find((m) => ids.includes(m)) || usable[0];
 }
 
+// Models sometimes wrap JSON in code fences, add comments or trailing commas, or prose around
+// it. Clean those up before parsing; throw a "parse" error if it still is not JSON.
 function extractJson(text) {
-  try { return JSON.parse(text); } catch { /* fall through */ }
-  const m = text.match(/\{[\s\S]*\}/);
-  if (!m) throw new Error("Groq's answer contained no plan.");
-  return JSON.parse(m[0]);
+  const attempts = [];
+  let t = String(text).trim();
+  attempts.push(t);
+  t = t.replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "");
+  const a = t.indexOf("{"), b = t.lastIndexOf("}");
+  if (a >= 0 && b > a) t = t.slice(a, b + 1);
+  attempts.push(t);
+  t = t.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"\\])\/\/[^\n]*/g, "$1") // comments
+    .replace(/,\s*([}\]])/g, "$1") // trailing commas
+    .replace(/\bNaN\b|\bInfinity\b/g, "null");
+  attempts.push(t);
+  let last;
+  for (const x of attempts) {
+    try { return JSON.parse(x); } catch (err) { last = err; }
+  }
+  const err = new Error(`Groq's plan was unreadable (${last?.message ?? "no JSON"}).`);
+  err.code = "parse";
+  throw err;
 }
 
 export async function groqPlan(key, model, state) {
@@ -147,14 +163,26 @@ export async function groqPlan(key, model, state) {
     { role: "system", content: SYSTEM },
     { role: "user", content: `Here is the run file. Plan the next session.\n\n${runText(state)}` },
   ];
-  const body = { model, messages, temperature: 0.5, max_tokens: 900, response_format: { type: "json_object" } };
-  let data;
+  const body = { model, messages, temperature: 0.4, max_tokens: 1600, response_format: { type: "json_object" } };
+  const ask = async () => {
+    try {
+      return await groqFetch("/chat/completions", key, body);
+    } catch (err) {
+      if (err.code !== "api" || err.status !== 400 || !body.response_format) throw err;
+      delete body.response_format; // some models reject JSON mode; ask plainly instead
+      return groqFetch("/chat/completions", key, body);
+    }
+  };
+  let reply = (await ask()).choices?.[0]?.message?.content || "";
   try {
-    data = await groqFetch("/chat/completions", key, body);
+    return extractJson(reply);
   } catch (err) {
-    if (err.code !== "api" || err.status !== 400) throw err;
-    delete body.response_format; // some models reject JSON mode; ask plainly instead
-    data = await groqFetch("/chat/completions", key, body);
+    if (err.code !== "parse") throw err;
+    // One repair round: show the model its reply and the parser's complaint.
+    messages.push({ role: "assistant", content: reply },
+      { role: "user", content: `That was not valid JSON (${err.message}). Reply again with only the corrected JSON object: no comments, no trailing commas, no text outside it.` });
+    body.temperature = 0.1;
+    reply = (await ask()).choices?.[0]?.message?.content || "";
+    return extractJson(reply);
   }
-  return extractJson(data.choices?.[0]?.message?.content || "");
 }

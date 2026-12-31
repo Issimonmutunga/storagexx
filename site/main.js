@@ -229,7 +229,11 @@ async function lend() {
       session.by = `Groq (${model})`;
     } catch (err) {
       plan = devicePlan(state);
-      session.note = `${err.message} Planned on this device instead.`;
+      session.note = err.code === "key" ? "Groq rejected the key"
+        : err.code === "rate" ? "Groq was busy"
+        : err.code === "parse" ? "Groq's plan was unreadable"
+        : "Groq could not be reached";
+      console.warn("Groq planning failed:", err);
       if (err.code === "key") store.del(KEY.model);
     }
   } else {

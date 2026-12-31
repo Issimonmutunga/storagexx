@@ -12,6 +12,8 @@ site/data/resonance.json for the public site.
 Usage: python scripts/resonance_study.py [--generations 120] [--levels 0 0.25 0.5 1 2]
        python scripts/resonance_study.py --only position --generations 300 --seeds 1 2 3
          (reruns one component with several search seeds and updates its entry in the JSON)
+       add --warm-start to begin each rerun from the most drift-robust setups of the
+         severity runs (all kinds of drift at once) recorded in the JSON
 """
 
 from __future__ import annotations
@@ -21,7 +23,7 @@ import json
 import time
 from pathlib import Path
 
-from storagexx.discovery import Environment, EvolutionarySearch, Store, Weights
+from storagexx.discovery import Environment, EvolutionarySearch, Store, Weights, robust_seeds
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -68,9 +70,11 @@ COMPONENTS = {"position": "res_shift", "width": "res_width_drift", "strength": "
 
 
 def study_run(store: Store, weights: Weights, env: Environment, note: str, generations: int,
-              extra: dict, seed: int = 0) -> dict:
+              extra: dict, seed: int = 0, warm: list | None = None) -> dict:
     rid = store.new_run(env, weights, note)
     search = EvolutionarySearch(env, weights, seed=seed)
+    if warm:
+        search.seed_candidates(warm)
     t0 = time.monotonic()
     for _ in range(generations):
         store.record(rid, search.step())
@@ -91,6 +95,8 @@ def main() -> None:
     p.add_argument("--out", default=str(ROOT / "site" / "data" / "resonance.json"))
     p.add_argument("--only", choices=list(COMPONENTS), help="rerun just this component")
     p.add_argument("--seeds", type=int, nargs="+", default=[0], help="search seeds (with --only)")
+    p.add_argument("--warm-start", action="store_true",
+                   help="with --only: start from the most robust setups of the severity runs")
     args = p.parse_args()
 
     store = Store(args.db)
@@ -130,20 +136,29 @@ def rerun_component(store: Store, weights: Weights, args: argparse.Namespace) ->
     """Rerun one drift component with several seeds; keep the best and record every seed."""
     key = COMPONENTS[args.only]
     env = Environment(resonances=MEDIUM, **{key: UNIT[key]})
+    out = Path(args.out)
+    payload = json.loads(out.read_text(encoding="utf-8"))
+    warm = None
+    if args.warm_start:
+        rows = [e for lv in payload["levels"] if lv["severity"] > 0
+                for e in store.evaluations(lv["run_id"])]
+        warm = robust_seeds(rows, 8)
+        print(f"warm start from {len(warm)} setups of the severity runs", flush=True)
+    tag = ", warm start" if warm else ""
     runs = [
-        study_run(store, weights, env, f"multi-resonance study: {args.only} only, seed {seed}",
-                  args.generations, {"component": args.only, key: UNIT[key], "seed": seed}, seed)
+        study_run(store, weights, env, f"multi-resonance study: {args.only} only, seed {seed}{tag}",
+                  args.generations,
+                  {"component": args.only, key: UNIT[key], "seed": seed, "warm_start": bool(warm)},
+                  seed, warm)
         for seed in args.seeds
     ]
     best = max(runs, key=lambda r: r["ref_drift_bits"] or -1.0)
     best = {**best, "generations": args.generations,
             "seeds": [{k: r[k] for k in ("seed", "run_id", "plain_drift_bits", "ref_drift_bits",
-                                         "ref_share_top50")}
+                                         "ref_share_top50", "warm_start")}
                       | {"data_hz": r["best_ref"]["data_hz"] if r["best_ref"] else None,
                          "ref_hz": r["best_ref"]["ref_hz"] if r["best_ref"] else None}
                       for r in runs]}
-    out = Path(args.out)
-    payload = json.loads(out.read_text(encoding="utf-8"))
     payload["components"] = [best if c["component"] == args.only else c
                              for c in payload["components"]]
     out.write_text(json.dumps(payload, indent=1), encoding="utf-8")

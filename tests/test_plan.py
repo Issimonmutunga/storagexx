@@ -57,3 +57,17 @@ def test_planned_search_uses_focus_and_seeds():
 def test_plan_round_trips():
     p = Plan.from_dict({"generations": 5, "seeds": [Candidate(30, 42, 1.0, 1.0, 12).to_dict()]})
     assert Plan.from_dict(p.to_dict()).to_dict() == p.to_dict()
+
+
+def test_robust_seeds_picks_distinct_most_robust_passing_rows():
+    from storagexx.discovery import robust_seeds
+
+    base = {"f1": 50, "f2": 70, "duration": 1.0, "drive": 2.0, "adc_bits": 12}
+    rows = [
+        {**base, "drift_bits": 9.0, "fitness": 9.0, "null_control_ok": True},
+        {**base, "drift_bits": 9.0, "fitness": 8.0, "null_control_ok": True},  # duplicate setup
+        {**base, "f1": 60, "drift_bits": 11.0, "fitness": 10.0, "null_control_ok": False},
+        {**base, "f1": 40, "drift_bits": 7.0, "fitness": 7.0, "null_control_ok": True},
+    ]
+    seeds = robust_seeds(rows, 5)
+    assert [c.f1 for c in seeds] == [50, 40]
