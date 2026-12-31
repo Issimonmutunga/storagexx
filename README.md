@@ -305,18 +305,23 @@ Each kind of drift on its own (severity 1):
 |---|---|---|---|
 | Width ±10% | 4.8 bits | 13.4 bits | 195 / 205 Hz |
 | Strength ±10% | 4.5 bits | 13.1 bits | 200 / 201 Hz |
-| Position ±5 Hz | 4.9 bits | 8.9 bits | 183 / 184 Hz |
+| Position ±5 Hz | 4.9 bits | 11.6 bits | 39 / 38 Hz |
 
 Width and strength drift scale both readouts almost equally, so a reference next to the data
 readout cancels them, even on a peak. Movement is harder. A first 120-round run stalled near
 the 200 Hz peak without ever using a reference (5.1 bits). Rerun for 300 rounds with three new
 seeds (`python scripts/resonance_study.py --only position --generations 300 --seeds 1 2 3`), two
 seeds found reference setups at 8.6 and 8.9 bits, both on the low side of the 200 Hz peak; the
-third stalled at 4.9 bits. So position drift can be cancelled, and the criterion passes, but the
-search is sensitive to where it starts. It is also not finding the best answer: the combined run
-at severity 1 found a setup at 11.4 bits reading out at 50 Hz, far from every peak. That setup
-copes with all three kinds of drift at once, so it would very likely do well against movement alone.
-Seeding searches from robust setups found in harder environments is the obvious fix.
+third stalled at 4.9 bits. So position drift can be cancelled, but the search was sensitive to
+where it started, and it was not finding the best answer: the combined run at severity 1 had
+found a setup at 11.4 bits reading out at 50 Hz, far from every peak.
+
+So the search was **warm-started**: each seed began from the eight most robust distinct setups of
+the combined severity runs (`--warm-start`, using `robust_seeds`). All three seeds then agreed:
+11.56, 11.64 and 11.50 bits with the reference, against 4.9 bits without, each reading out at
+29–41 Hz, well below the lowest peak. The cold runs' 8.9 bits was a local optimum on the side of
+a peak. The robust answer to moving resonances is to read out far from all of them, and starting
+from setups that survived harder drift finds it reliably.
 
 | Endpoint | Purpose |
 |---|---|
