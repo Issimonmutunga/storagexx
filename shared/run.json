@@ -52,6 +52,27 @@
    "use_reference": 1,
    "fr1": 90,
    "fr2": 116,
+   "ref_drive": 4.0,
+   "rmse": 0.0069306685218340726,
+   "latency": 0.5,
+   "energy": 10.714990742162668,
+   "decoder_macs": 1002,
+   "collisions": 0,
+   "null_ratio": 26.827837168756613,
+   "effective_bits": 10.490541637272777,
+   "drift_bits": 10.406180399659148,
+   "fitness": 10.565032398857626,
+   "null_control_ok": 1
+  },
+  {
+   "f1": 100,
+   "f2": 130,
+   "duration": 0.5,
+   "drive": 4.0,
+   "adc_bits": 16,
+   "use_reference": 1,
+   "fr1": 90,
+   "fr2": 116,
    "ref_drive": 3.3195842236729556,
    "rmse": 0.007186008622534874,
    "latency": 0.5,
@@ -368,16 +389,16 @@
    "fr1": 90,
    "fr2": 116,
    "ref_drive": 3.4944274030036864,
-   "effective_bits": 10.436611985105147,
-   "drift_bits": 10.365546708813312,
-   "rmse": 0.005182998514363695,
+   "rmse": 0.007288240656735454,
    "latency": 0.5,
-   "energy": 9.044636970251837,
+   "energy": 8.820502179594211,
    "decoder_macs": 1002,
    "collisions": 0,
-   "null_ratio": 3.7883434138175827,
-   "null_control_ok": 1,
-   "fitness": 10.552686940799903
+   "null_ratio": 27.03575728885632,
+   "effective_bits": 10.436611985105138,
+   "drift_bits": 10.365546708813321,
+   "fitness": 10.552686940799914,
+   "null_control_ok": 1
   },
   {
    "f1": 100,
@@ -420,6 +441,27 @@
    "null_ratio": 4.955220512104252,
    "null_control_ok": 1,
    "fitness": 10.550396528581636
+  },
+  {
+   "f1": 100,
+   "f2": 130,
+   "duration": 0.5,
+   "drive": 4.0,
+   "adc_bits": 16,
+   "use_reference": 1,
+   "fr1": 106,
+   "fr2": 116,
+   "ref_drive": 3.403758639042673,
+   "rmse": 0.00740459228427182,
+   "latency": 0.5,
+   "energy": 8.507777178591475,
+   "decoder_macs": 1002,
+   "collisions": 0,
+   "null_ratio": 18.19800671298264,
+   "effective_bits": 10.417226514844305,
+   "drift_bits": 10.353974677908647,
+   "fitness": 10.546368266559778,
+   "null_control_ok": 1
   },
   {
    "f1": 100,
@@ -668,12 +710,18 @@
    "fitness": 10.572649670726618,
    "drift_bits": 10.413797671528135,
    "by": "device"
+  },
+  {
+   "at": "2026-12-31T17:52:24+00:00",
+   "fitness": 10.572649670726618,
+   "drift_bits": 10.413797671528135,
+   "by": "device"
   }
  ],
  "totals": {
-  "sessions": 4,
-  "setups": 1021,
-  "seconds": 161.52819999999554
+  "sessions": 5,
+  "setups": 1253,
+  "seconds": 196.16429999998957
  },
  "plans": [
   {
@@ -707,11 +755,19 @@
    "gained": 0.0,
    "setups": 319,
    "focusText": "28-160 Hz, 0.5/1/2 s, drive 2.00-4.00, 14-16 bits, with reference"
+  },
+  {
+   "at": "2026-12-31T17:52:24+00:00",
+   "by": "Groq (openai/gpt-oss-120b)",
+   "rationale": "Tweak window, test reference off",
+   "gained": 0.0,
+   "setups": 232,
+   "focusText": "90-150 Hz, 0.5/1 s, drive 2.00-4.00, 14-16 bits, reference optional"
   }
  ],
  "shared": {
-  "rev": 5,
-  "updated": "2026-12-31T17:51:26+00:00"
+  "rev": 6,
+  "updated": "2026-12-31T17:52:24+00:00"
  },
  "scoring": "held-out:101-103x200"
 }
