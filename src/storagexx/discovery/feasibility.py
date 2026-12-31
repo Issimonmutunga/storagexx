@@ -64,12 +64,27 @@ def _grade(value: float, target: float, partial: float) -> str:
     return "partial" if value >= partial else "fail"
 
 
-def assess(evals: list[dict[str, Any]], generations: list[dict[str, Any]]) -> dict[str, Any]:
+def assess(evals: list[dict[str, Any]], generations: list[dict[str, Any]],
+           held_out: dict[str, dict] | None = None) -> dict[str, Any]:
+    """``held_out`` optionally maps ``precision`` / ``drift`` / ``plain`` to held-out scores
+    (see :mod:`storagexx.discovery.validate`) of the setups that scored best on each in the
+    search. When given, the precision and drift criteria are graded on them, not on the
+    search's own (optimistically biased) scores."""
     if not evals:
         return {"verdict": "No data yet: start the trainer.", "criteria": [], "evidence": {}}
 
-    best_bits = max(e["effective_bits"] for e in evals)
-    best_drift = max(e["drift_bits"] for e in evals)
+    held_out = held_out or {}
+    search_bits = max(e["effective_bits"] for e in evals)
+    search_drift = max(e["drift_bits"] for e in evals)
+    best_bits = held_out["precision"]["effective_bits"] if "precision" in held_out else search_bits
+    best_drift = held_out["drift"]["drift_bits"] if "drift" in held_out else search_drift
+
+    def held_note(search: float, key: str) -> str:
+        if key not in held_out:
+            return ""
+        h = held_out[key]
+        return (f" Held out: re-scored on {len(h['seeds'])} unseen noise seeds x {h['n_trials']} "
+                f"trials (the search scored it {search:.1f} bits on its own test).")
     best = max(evals, key=lambda e: e["fitness"])
     n = len(evals)
     criteria: list[Criterion] = []
@@ -77,13 +92,16 @@ def assess(evals: list[dict[str, Any]], generations: list[dict[str, Any]]) -> di
     criteria.append(Criterion(
         "precision", "Precision under noise", _grade(best_bits, PRECISION_TARGET, PRECISION_PARTIAL),
         f"{best_bits:.1f} bits", f">= {PRECISION_TARGET:g} bits",
-        "Best effective resolution found with detector noise, ADC and parasitic nonlinearity.",
+        "Best effective resolution found with detector noise, ADC and parasitic nonlinearity."
+        + held_note(search_bits, "precision"),
     ))
     robust = max(evals, key=lambda e: e["drift_bits"])
     with_ref = [e for e in evals if e.get("use_reference")]
     without_ref = [e for e in evals if not e.get("use_reference")]
     if robust.get("use_reference"):
         best_plain = max((e["drift_bits"] for e in without_ref), default=float("nan"))
+        if "plain" in held_out:
+            best_plain = held_out["plain"]["drift_bits"]
         drift_finding = (
             f"Worst-case bits when chi2 drifts. The most robust setup uses a reference channel "
             f"(best without one: {best_plain:.1f} bits), at the cost of extra carriers and a "
@@ -99,7 +117,8 @@ def assess(evals: list[dict[str, Any]], generations: list[dict[str, Any]]) -> di
                          "the hardware needs continuous recalibration or a reference channel.")
     criteria.append(Criterion(
         "drift", "Robustness to chi2 drift", _grade(best_drift, DRIFT_TARGET, DRIFT_PARTIAL),
-        f"{best_drift:.1f} bits", f">= {DRIFT_TARGET:g} bits", drift_finding,
+        f"{best_drift:.1f} bits", f">= {DRIFT_TARGET:g} bits",
+        drift_finding + held_note(search_drift, "drift"),
     ))
     null_ok = all(e["null_control_ok"] for e in evals)
     criteria.append(Criterion(
@@ -114,7 +133,9 @@ def assess(evals: list[dict[str, Any]], generations: list[dict[str, Any]]) -> di
         "readout", "Readout cost vs digital multiply", "fail" if macs > 10 else "pass",
         f"{macs} MACs per product", "<= 10 MACs (a digital multiply is 1)",
         "As modelled, digital lock-in readout costs far more than the multiply it replaces. "
-        "Any advantage requires analog or massively parallel readout.",
+        "Study 002 (preregistered) finds parallel digital readout cannot get below ~40 MACs "
+        "per product; analog demodulation (2 digital operations per product) keeps >= 6 bits "
+        "through drift if the analog parts are accurate to about 0.25%.",
     ))
     top = sorted(evals, key=lambda e: e["fitness"], reverse=True)[:10]
     clean = sum(e["collisions"] == 0 for e in top)
@@ -146,7 +167,8 @@ def assess(evals: list[dict[str, Any]], generations: list[dict[str, Any]]) -> di
     elif by_key["precision"] == "pass" and by_key["drift"] == "pass" and by_key["attribution"] == "pass":
         ref_note = " with a reference channel" if robust.get("use_reference") else ""
         verdict = (f"Precise and drift-robust{ref_note} in this model, so plausible as a "
-                   "computing primitive; digital readout cost remains the open problem.")
+                   "computing primitive; digital readout costs too much, so it needs "
+                   "analog readout (study 002).")
     elif by_key["precision"] == "pass":
         verdict = ("Precise when calibrated, but not robust: feasibility depends on solving "
                    "drift (recalibration or reference channel) and readout cost.")
@@ -155,6 +177,7 @@ def assess(evals: list[dict[str, Any]], generations: list[dict[str, Any]]) -> di
 
     return {
         "verdict": verdict,
+        "held_out": held_out,
         "criteria": [c.to_dict() for c in criteria],
         "evidence": {
             "evaluations": n,

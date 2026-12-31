@@ -5,7 +5,9 @@ Usage: python scripts/build_reference.py [--db runs/discovery.sqlite] [--run-id 
 
 The file is a faithful subset of the run: every generation, the full Pareto front, the top
 configurations, the feasibility report computed on *all* evaluations, and an evenly spaced
-sample of evaluations for the scatter chart.
+sample of evaluations for the scatter chart. The top configurations, and the best on precision
+and on drift, are re-scored on a held-out panel of unseen noise seeds (``held_out`` fields);
+the scorecard grades on those, since the search's own scores favour lucky winners.
 """
 
 from __future__ import annotations
@@ -15,7 +17,8 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
-from storagexx.discovery import Store, assess, pareto_front
+from storagexx.discovery import Candidate, Environment, Store, Weights, assess, pareto_front
+from storagexx.discovery.validate import held_out
 
 SAMPLE = 1500
 
@@ -35,15 +38,30 @@ def main() -> None:
     evals = store.evaluations(rid, order="id")
     gens = store.generations(rid)
     step = max(1, len(evals) // SAMPLE)
+    env, weights = Environment.from_dict(run["environment"]), Weights(**run["weights"])
+    top = sorted(evals, key=lambda e: e["fitness"], reverse=True)[:25]
+    for e in top:
+        e["held_out"] = held_out(Candidate.from_dict(e), env, weights).to_dict()
+    picks = {
+        "precision": max(evals, key=lambda e: e["effective_bits"]),
+        "drift": max(evals, key=lambda e: e["drift_bits"]),
+        "plain": max((e for e in evals if not e["use_reference"]), key=lambda e: e["drift_bits"],
+                     default=None),
+    }
+    validated = {k: {**held_out(Candidate.from_dict(e), env, weights).to_dict(), "id": e["id"]}
+                 for k, e in picks.items() if e is not None}
+    for k, v in validated.items():
+        print(f"held out {k}: search {picks[k]['effective_bits' if k == 'precision' else 'drift_bits']:.2f}"
+              f" -> {v['effective_bits' if k == 'precision' else 'drift_bits']:.2f} bits")
     payload = {
         "kind": "storagexx-reference-run",
         "exported": datetime.now(UTC).isoformat(timespec="seconds"),
         "run": run,
         "summary": {"evaluations": len(evals), "generations": len(gens)},
-        "feasibility": assess(evals, gens),
+        "feasibility": assess(evals, gens, validated),
         "generations": gens,
         "pareto": pareto_front(evals),
-        "top": sorted(evals, key=lambda e: e["fitness"], reverse=True)[:25],
+        "top": top,
         "sample": evals[::step],
     }
     out = Path(args.out)

@@ -26,8 +26,12 @@ let sharedUrl = ""; // the shared-run server, from config.json; empty = this dev
 
 const slim = (r) => Object.fromEntries(FIELDS.map((k) => [k, r[k]]));
 
+// Report held-out scores (unseen noise) where the reference has them: the search's own scores
+// favour lucky winners. The shared run scores the same way.
+const heldOut = (r) => (r.held_out ? { ...r, effective_bits: r.held_out.effective_bits, drift_bits: r.held_out.drift_bits, fitness: r.held_out.fitness } : r);
+
 function stateFromReference(ref) {
-  const rows = ref.top.map(slim).sort((a, b) => b.fitness - a.fitness);
+  const rows = ref.top.map(heldOut).map(slim).sort((a, b) => b.fitness - a.fitness);
   const last = ref.generations[ref.generations.length - 1];
   return {
     version: 1,
@@ -86,24 +90,46 @@ async function pullShared() {
   try { adopt(await sharedFetch("/run")); } catch (err) { console.warn("Shared run unavailable:", err); }
 }
 
-// Send a session's best setups (and any left over from before). Returns true once shared.
+// Send a session's best setups (and any left over from before), then wait while the server
+// checks them on held-out noise. Returns { ok, gained } (gained is null if still checking).
 async function pushShared(rows, setups, seconds, plan) {
-  if (!sharedUrl) return false;
+  if (!sharedUrl) return { ok: false };
   const send = [...state.pending, ...rows].sort((a, b) => b.fitness - a.fitness).slice(0, 24);
+  let job;
   try {
-    const out = await sharedFetch("/run/session", {
+    job = await sharedFetch("/run/session", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ rows: send, setups, seconds, plan }),
     });
-    state.pending = [];
-    adopt(out.state);
-    return true;
   } catch (err) {
     console.warn("Could not share this session yet:", err);
     state.pending = send.slice(0, 24);
     save();
-    return false;
+    return { ok: false };
   }
+  state.pending = [];
+  save();
+  const until = Date.now() + 6 * 60 * 1000;
+  while (Date.now() < until) {
+    await new Promise((r) => setTimeout(r, 4000));
+    try {
+      const st = await sharedFetch(`/run/session/${job.id}`, {}, 30000);
+      if (st.status === "done") { adopt(st.state); return { ok: true, gained: st.gained }; }
+      if (st.status === "failed") return { ok: true, gained: null };
+    } catch (err) {
+      if (err.status === 404) return { ok: true, gained: null }; // server restarted
+    }
+  }
+  return { ok: true, gained: null };
+}
+
+// Without a shared run, this device checks its own best setups on the same held-out panel.
+let validating = null;
+function validateHere(rows) {
+  return new Promise((resolve) => {
+    validating = resolve;
+    worker.postMessage({ type: "validate", env: state.env, weights: state.weights, rows });
+  });
 }
 
 // ---------- readout ----------------------------------------------------------------------------
@@ -257,6 +283,7 @@ function onEngine(m, resolve, reject) {
   else if (m.type === "plan-started") onPlanStarted(m);
   else if (m.type === "plan-generation") onGeneration(m);
   else if (m.type === "plan-done") finishSession();
+  else if (m.type === "validated") { validating?.(m.rows); validating = null; }
   else if (m.type === "error") {
     if (!engineReady) { worker = null; reject?.(new Error(m.message)); return; }
     status(`Something went wrong: ${m.message}`);
@@ -317,7 +344,8 @@ function onPlanStarted(m) {
   if (!session) return;
   session.plan = m.plan;
   session.rows.push(...m.seeded);
-  if (m.best.fitness > state.best.fitness) { live = m.best; renderReadout(); }
+  session.base = m.best; // the starting best, scored on the search's own seed
+  session.top = m.best;
   $("plan-line").textContent = m.plan.rationale ? `“${m.plan.rationale}”` : "";
   worker.postMessage({ type: "run-plan", limit: m.plan.generations });
 }
@@ -326,7 +354,14 @@ function onGeneration(m) {
   if (!session) return;
   session.rows.push(...m.new);
   session.generation = m.generation.generation;
-  if (m.best.fitness > (live || state.best).fitness) { live = m.best; renderReadout(); }
+  if (m.best.fitness > session.top.fitness) {
+    // The run reports held-out scores; the search scores on its own seed. Show the change the
+    // search sees, added to the run's best: an estimate until the check at the end.
+    session.top = m.best;
+    live = { ...m.best, drift_bits: state.best.drift_bits + (m.best.drift_bits - session.base.drift_bits),
+      fitness: state.best.fitness + (m.best.fitness - session.base.fitness) };
+    renderReadout();
+  }
   const secs = (performance.now() - session.t0) / 1000;
   status(`Calibrating · round ${m.index} of ${m.limit}`);
   if (secs > TIME_BUDGET_S) worker.postMessage({ type: "pause" });
@@ -342,39 +377,48 @@ function finishSession() {
   if (!session) return;
   const s = session;
   const seconds = (performance.now() - s.t0) / 1000;
-  const pool = [...state.rows, ...s.rows.map(slim)];
-  const seen = new Map();
-  for (const r of pool) {
-    const k = [r.f1, r.f2, r.duration, Number(r.drive).toFixed(4), r.adc_bits, r.use_reference ? `${r.fr1},${r.fr2},${Number(r.ref_drive).toFixed(4)}` : ""].join("|");
-    if (!seen.has(k) || seen.get(k).fitness < r.fitness) seen.set(k, r);
-  }
-  state.rows = [...seen.values()].sort((a, b) => b.fitness - a.fitness).slice(0, 32);
-  const before = s.startBest, after = state.rows[0];
-  state.best = after;
+  const before = state.best;
+  const found = s.rows.map(slim).sort((a, b) => b.fitness - a.fitness).slice(0, 16);
+  const plan = { by: s.by, rationale: s.plan?.rationale || "", focusText: focusText(s.plan?.focus) };
   state.generation = s.generation || state.generation;
-  for (const t of state.shared ? [state.device] : [state.device, state.totals]) {
-    t.sessions += 1; t.setups += s.rows.length; t.seconds += seconds;
-  }
-  state.history.push({ at: new Date().toISOString(), fitness: after.fitness, drift_bits: after.drift_bits, by: "device" });
-  state.plans.push({
-    at: new Date().toISOString(), by: s.by, rationale: s.plan?.rationale || "", gained: after.fitness - before.fitness,
-    setups: s.rows.length, focusText: focusText(s.plan?.focus),
-  });
-  state.plans = state.plans.slice(-20);
-  state.history = state.history.slice(-50);
+  state.device.sessions += 1; state.device.setups += s.rows.length; state.device.seconds += seconds;
   save();
   live = null;
   session = null;
   endUI();
   renderReadout();
-  showResult(before, after, s.rows.length, seconds, s);
+  showChecking(s);
+  const n = s.rows.length;
   if (sharedUrl) {
-    const best = s.rows.map(slim).sort((a, b) => b.fitness - a.fitness).slice(0, 16);
-    const plan = { by: s.by, rationale: s.plan?.rationale || "", focusText: focusText(s.plan?.focus) };
-    pushShared(best, s.rows.length, seconds, plan).then((ok) => {
-      $("r-share").textContent = ok ? "Shared with everyone." : "Saved here. It will be shared next time.";
+    pushShared(found, n, seconds, plan).then((r) => {
+      if (!r.ok) showResult(null, before, before, n, seconds, s, "Saved here. It will be checked and shared next time.");
+      else if (r.gained == null) showResult(null, before, before, n, seconds, s, "Shared. Still being checked; you will see it next visit.");
+      else showResult(r.gained, before, state.best, n, seconds, s, "Checked on unseen noise and shared with everyone.");
     });
+    return;
   }
+  validateHere(found.slice(0, 2)).then((checked) => {
+    state.rows = mergeRows(state.rows, checked.map(slim));
+    state.best = state.rows[0];
+    const gained = state.best.fitness - before.fitness;
+    state.totals.sessions += 1; state.totals.setups += n; state.totals.seconds += seconds;
+    const at = new Date().toISOString();
+    state.history = [...state.history, { at, fitness: state.best.fitness, drift_bits: state.best.drift_bits, by: "device" }].slice(-50);
+    state.plans = [...state.plans, { at, ...plan, gained, setups: n }].slice(-20);
+    save();
+    renderReadout();
+    showResult(gained, before, state.best, n, seconds, s, "Checked on unseen noise.");
+  });
+}
+
+function mergeRows(old, add) {
+  const seen = new Map();
+  for (const r of [...old, ...add]) {
+    if (!r.null_control_ok) continue;
+    const k = [r.f1, r.f2, r.duration, Number(r.drive).toFixed(4), r.adc_bits, r.use_reference ? `${r.fr1},${r.fr2},${Number(r.ref_drive).toFixed(4)}` : ""].join("|");
+    if (!seen.has(k) || seen.get(k).fitness < r.fitness) seen.set(k, r);
+  }
+  return [...seen.values()].sort((a, b) => b.fitness - a.fitness).slice(0, 32);
 }
 
 function endUI() {
@@ -385,21 +429,30 @@ function endUI() {
 
 // ---------- result card ------------------------------------------------------------------------
 
-function showResult(before, after, n, seconds, s) {
-  $("r-share").textContent = sharedUrl ? "Sharing with everyone…" : "";
-  const gained = after.fitness - before.fitness;
-  const mins = seconds >= 90 ? `${Math.round(seconds / 60)} min` : `${Math.round(seconds)} s`;
-  $("r-kicker").textContent = gained > 1e-6 ? "Your resources brought this closer." : "Your resources narrowed the search.";
-  $("r-big").textContent = gained > 1e-6 ? `+${gained.toFixed(3)}` : `${n}`;
-  $("r-unit").textContent = gained > 1e-6 ? "calibration score" : "setups ruled out";
-  $("r-detail").textContent = gained > 1e-6
-    ? `Precision under drift ${before.drift_bits.toFixed(2)} → ${after.drift_bits.toFixed(2)} bits · ${n} setups in ${mins}`
-    : `No gain. The next plan skips these · ${mins}`;
+function showChecking(s) {
+  $("r-kicker").textContent = "Checking on unseen noise…";
+  $("r-big").textContent = "·  ·  ·";
+  $("r-unit").textContent = "";
+  $("r-detail").textContent = `${s.rows.length} setups tried. The best are re-scored on noise the search never saw.`;
   $("r-plan").textContent = `${s.by === "this device" ? "Planned on this device" : `Planned by ${s.by}`}${s.note ? ` · ${s.note}` : ""}`;
+  $("r-share").textContent = "";
   status("");
   $("plan-line").textContent = "";
   $("result").hidden = false;
   requestAnimationFrame(() => $("result").classList.add("shown"));
+}
+
+// gained: change in the run's best score (held out), or null when not known yet.
+function showResult(gained, before, after, n, seconds, s, shareText) {
+  const mins = seconds >= 90 ? `${Math.round(seconds / 60)} min` : `${Math.round(seconds)} s`;
+  const up = gained != null && gained > 1e-6;
+  $("r-kicker").textContent = up ? "Your resources brought this closer." : "Your resources narrowed the search.";
+  $("r-big").textContent = up ? `+${gained.toFixed(3)}` : `${n}`;
+  $("r-unit").textContent = up ? "calibration score" : "setups ruled out";
+  $("r-detail").textContent = up
+    ? `Precision under drift ${before.drift_bits.toFixed(2)} → ${after.drift_bits.toFixed(2)} bits · ${n} setups in ${mins}`
+    : gained == null ? `${n} setups in ${mins}` : `No gain on unseen noise. The next plan skips these · ${mins}`;
+  $("r-share").textContent = shareText || "";
 }
 
 function hideResult() { $("result").classList.remove("shown"); $("result").hidden = true; }
@@ -467,8 +520,10 @@ function wire() {
       const next = parseRunFile(await file.text());
       if (sharedUrl) {
         // With a shared run, a file's setups are offered to everyone (the server re-scores them).
-        const ok = await pushShared(next.rows.slice(0, 24), 0, 0, { by: "run file", rationale: "", focusText: "" });
-        $("run-msg").textContent = ok ? "Its setups were shared with everyone." : "Saved here. They will be shared next time.";
+        $("run-msg").textContent = "Sharing its setups; the server checks them on unseen noise…";
+        const r = await pushShared(next.rows.slice(0, 24), 0, 0, { by: "run file", rationale: "", focusText: "" });
+        $("run-msg").textContent = !r.ok ? "Saved here. They will be shared next time."
+          : r.gained > 1e-6 ? `Shared. They raised the score by ${r.gained.toFixed(3)}.` : "Shared and checked.";
         return;
       }
       if (state.device.sessions && !confirm("Replace this device's progress with the run in this file?")) return;

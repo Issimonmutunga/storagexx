@@ -187,7 +187,10 @@ run code on the visitor's device.
 **The shared run.** A small server ([`src/storagexx/shared.py`](src/storagexx/shared.py), on
 Render's free plan via [`render.yaml`](render.yaml)) holds the one run everyone continues.
 Devices send only the genes of their best setups. The server repairs each into the search
-space and **re-scores it with this package**, so a faked score cannot enter the run; it also
+space and **re-scores it with this package on the held-out panel** (devices select on one
+noise seed, the run ranks on others), so neither a faked score nor a lucky one can enter the
+run. Checking is slow on the free plan's small CPU share, so sessions are queued and checked
+in the background while the device waits for the outcome; it also
 caps the reported effort, trims text fields and allows one session per address every 20 s.
 Render's free disk is wiped on restart, so the run is saved as `shared/run.json` on the
 `shared-run` branch of this repository: every session is a commit, and the history is the
@@ -254,15 +257,28 @@ Results with the default environment (400 generations, 4,737 setups):
 
 | | Calibration only | With reference channel |
 |---|---|---|
-| Best precision | 12.3 bits | 12.1 bits |
-| Best precision under ±5% χ2 drift | 5.1 bits (fails ≥ 6) | **12.0 bits (passes)** |
+| Best precision (search / held out) | 12.3 bits | 12.1 / 12.0 bits |
+| Best precision under ±5% χ2 drift (search / held out) | 5.1 / 5.2 bits (fails ≥ 6) | **12.0 / 11.9 bits (passes)** |
 | Readout cost of best overall setup | 501 MACs | 1,002 MACs (two lock-ins, 0.5 s window) |
 
 The search converges on reference channels by itself: about 82% of sampled setups use one,
 and every top setup does. Without one, no configuration beats about 5 bits under drift,
 because a 5% gain error cannot be designed out. With one, drift stops being the limit. The
 verdict becomes *precise and drift-robust in this model*, with digital readout cost still
-failing as modelled. 
+failing as modelled (study 002 below asks whether anything can fix that).
+
+**Held-out validation (the winner's curse).** Every setup in a search is scored on the same
+noise seed with 48 trials, and the best of thousands is then reported. That favours setups that
+happened to suit that one test, so the winners' scores are biased upwards. Every reported
+figure is therefore re-scored on a **held-out panel**: noise seeds the search never used
+(101–103) with 200 trials each ([`discovery/validate.py`](src/storagexx/discovery/validate.py);
+the scorecard grades on these). The most robust setup barely moves (12.0 → 11.9 bits), but the
+setups that win on overall score, which use short 0.5 s windows, drop by about half a bit:
+the top setup scores 10.8 bits under drift in the search and 10.4 held out, and the top 10 are
+tied within the panel's spread. The verdict is unchanged: drift robustness passes with a wide
+margin. But it means continued searching on this run mostly chases noise: the last 320 rounds
+gained 0.03, less than the seed-to-seed spread.
+
 **Resonance study** (`python scripts/resonance_study.py`, 150 generations per setting; results
 in `site/data/resonance.json` and on the site). Default environment, plus a χ2 resonance 5×
 the background at 200 Hz (20 Hz half-width) that can move either way after calibration, on top
@@ -291,8 +307,9 @@ generations per setting:
 
 | Severity | 0 | 0.25 | 0.5 | 1 | 2 |
 |---|---|---|---|---|---|
-| Best bits under drift, calibration only | 5.1 | 4.9 | 4.7 | 4.4 | 4.0 |
-| Best bits under drift, with reference | 13.3 | 11.5 | 11.3 | 11.4 | 11.0 |
+| Best bits under drift, calibration only (held out) | 5.2 | 4.6 | 4.3 | 3.8 | 4.1 |
+| Best bits under drift, with reference (search) | 13.3 | 11.5 | 11.3 | 11.4 | 11.0 |
+| Best bits under drift, with reference (held out) | 13.1 | 11.2 | 11.1 | 10.9 | 10.6 |
 | Data / reference readout of the best setup (Hz) | 114 / 100 | 75 / 76 | 60 / 61 | 50 / 49 | 35 / 34 |
 
 The drift criterion still passes at every severity, with about 11 bits. As drift grows, the
@@ -301,11 +318,18 @@ within a hertz of each other.
 
 Each kind of drift on its own (severity 1):
 
-| Only this drifts | Calibration only | With reference | Best data / reference readout |
+| Only this drifts | Calibration only (held out) | With reference (search → held out) | Best data / reference readout |
 |---|---|---|---|
-| Width ±10% | 4.8 bits | 13.4 bits | 195 / 205 Hz |
-| Strength ±10% | 4.5 bits | 13.1 bits | 200 / 201 Hz |
-| Position ±5 Hz | 4.9 bits | 11.6 bits | 39 / 38 Hz |
+| Width ±10% | 4.9 bits | 13.4 → 11.1 bits | 195 / 205 Hz |
+| Strength ±10% | 4.6 bits | 13.1 → 12.9 bits | 200 / 201 Hz |
+| Position ±5 Hz | 5.0 bits | 11.6 → 11.5 bits | 39 / 38 Hz |
+
+Held out (`python scripts/validate_resonance.py`), the resonant results drop by 0.1–0.5 bits,
+with one exception: **width-only drift falls from 13.4 to 11.1 bits, with a spread of ±1.8
+bits across seeds**. Fresh seeds also draw fresh random drift corners, and that setup, which
+reads out near the 200 Hz peak, had been tuned to the particular corners the search saw.
+Reading out on a peak is fragile; reading out far from all of them (the position-only answer)
+holds up.
 
 Width and strength drift scale both readouts almost equally, so a reference next to the data
 readout cancels them, even on a peak. Movement is harder. A first 120-round run stalled near
@@ -332,6 +356,53 @@ from setups that survived harder drift finds it reliably.
 | `GET /api/feasibility` | criteria, verdict, evidence |
 | `GET /api/export.csv` · `/api/export.json` | full run export |
 
+## Study 002: can readout get cheap enough?
+
+The one criterion that fails is readout cost: a digital lock-in spends about one MAC per sample,
+~500 per product, against a pass mark of ≤ 10. The search cannot fix it, so study 002 changes
+the model instead. It was **preregistered** in [`docs/prereg-002-readout.md`](docs/prereg-002-readout.md)
+(model, pass marks and predictions committed before the run; two later fixes listed there
+under *Deviations*). Code: [`experiments/exp002_parallel_readout.py`](src/storagexx/experiments/exp002_parallel_readout.py),
+run with `python scripts/readout_study.py`; data in `site/data/readout.json`.
+
+**Setup.** K products share one medium (the discovery run's environment, 1 s window, 16-bit
+ADC), each on its own pair of carriers, with one shared reference pair for drift. The total
+field is held fixed, so more products means weaker carriers. Carriers are chosen so that no
+readout bin is hit by any other second- or third-order mixing product. Scores are the worst
+product, worst of ±5 % drift, on the held-out panel. Pass: **≤ 10 MACs per product and ≥ 6 bits**;
+analog parts are assumed accurate to 0.25 % of full scale.
+
+| Products at once (K) | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|---|
+| Digital readout, bits | 10.7 | 9.4 | 8.6 | 7.9 | 7.4 | 6.9 | 6.5 | 6.2 |
+| Digital, MACs per product | 2,003 | 1,502 | 1,336 | 1,252 | 1,202 | 1,169 | 1,145 | 1,127 |
+| Analog readout, 0.1% error, bits | 8.6 | 8.5 | 8.1 | 7.7 | 7.3 | 6.9 | 6.4 | 6.2 |
+| Analog readout, 0.25% error, bits | 7.3 | 7.3 | 7.2 | 7.1 | 6.9 | 6.6 | 6.2 | 6.0 |
+| Analog readout, 1% error, bits | 5.3 | 5.4 | 5.3 | 5.3 | 5.3 | 5.2 | 5.1 | 5.1 |
+
+**Digital readout fails, as predicted.** Sharing helps only a little: per-product cost falls
+from ~2,000 to ~1,100 MACs. Third-order mixing products fill the spectrum, so only 8 or 9
+products fit collision-free in one window (about 19 if the medium had no χ3). Even with all 500 bins in use, a shared FFT would cost about 40 MACs per product, so no
+digital readout of a sampled waveform can reach 10.
+
+**Analog readout passes, as predicted, if the analog parts are good enough.** Mixing with the
+reference and integrating in analog circuitry leaves 2 digital operations per product, and
+keeps ≥ 6 bits for up to 8 products at 0.25 % analog error. At 1 % it fails (about 5.3 bits):
+analog error alone caps precision at log2(2 / (1.25 σ √12)) bits. The catch is what the MAC
+count leaves out: one analog mixer and integrator per product, whose area and power this model
+does not price. So the honest verdict is: **the medium can multiply cheaply only if its readout
+stays analog, and that analog readout has to be accurate to a fraction of a percent.**
+
+**Exploratory: how much realism costs** (single product, digital readout; no pass marks):
+
+* **Frequency error.** Carriers off from the readout reference by 1 part in 10⁶ cost
+  0.2 bits, 1 in 10⁵ costs 2.5, 1 in 10⁴ costs 5.9. Sources and readout must share one clock.
+* **Phase noise** (independent random walk per carrier): 0.01 rad/√s costs 1.6 bits, 0.1 rad/√s
+  costs 4.9.
+* **Weaker nonlinearity.** Each 10× weaker χ2 (χ3 scaled alike) costs 3.3 bits, as expected
+  from log2 10. This model's χ2 = 0.2 relative to χ1 is generous; at 100× weaker, 8 bits would
+  need a ~4 min window per product, and at 1000× weaker ~15 h, unless the drive can rise.
+
 ## Roadmap
 
 See [BLUEPRINT.md §11](BLUEPRINT.md#11-roadmap-first-six-months). Next up:
@@ -339,4 +410,5 @@ See [BLUEPRINT.md §11](BLUEPRINT.md#11-roadmap-first-six-months). Next up:
 - Run Experiment 001 through the coupled-mode network (resonant, dispersive medium)
 - Compare other encodings: phase, frequency/log, spatial modes (Experiment 01)
 - Meep-based 2D FDTD field engine alongside the coupled-mode model
-- Several resonances, and drift that also changes the linewidth and strength, not just the position
+- Price analog readout: mixer and integrator area and power per product (study 002's open cost)
+- Shared-clock carrier generation with realistic phase noise, and realistic χ2 magnitudes per material

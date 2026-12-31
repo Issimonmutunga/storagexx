@@ -85,4 +85,16 @@ Reported for context, not graded:
 
 ## Deviations
 
-None yet.
+Made after the first run, before the results were written up:
+
+1. **Anti-aliasing filter added.** The first run sampled the medium's response at the ADC rate
+   (1 kHz) with no filter. Third-order products reach ~1.5 kHz, so they aliased onto the readout
+   bins and precision collapsed to ~1.6 bits from K = 4 for both readouts alike, an artefact
+   of the simulation rather than of the physics: a real detector filters before its ADC. The
+   medium is now computed at 4 kHz; digital readout puts an ideal low-pass filter (500 Hz)
+   before the ADC, and analog readout integrates the full response. The model, pass marks and
+   scoring are otherwise unchanged.
+2. **Analog full scale made explicit.** "Full scale" of an analog output is 1.25 × the largest
+   product magnitude (headroom for drift and noise). With that definition the cap in H2 is
+   log2(2 / (1.25 σ_a √12)) bits: 5.5 at 1 %, 7.5 at 0.25 %, 8.8 at 0.1 %, slightly above the
+   figures stated in H2, which assumed full scale equal to the full product range.

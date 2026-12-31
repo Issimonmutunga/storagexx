@@ -184,3 +184,6 @@ table.data .num { text-align: right; }
 @media (max-width: 460px) {
   table.data { display: block; overflow-x: auto; }
 }
+
+/* study 002 */
+.readout-verdict { font-size: clamp(17px, 2.2vw, 21px); line-height: 1.45; margin: 4px 0 18px; max-width: 60ch; }

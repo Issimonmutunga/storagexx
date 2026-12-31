@@ -210,7 +210,7 @@ function verdictLine(feas) {
   const works = st.precision === "pass" && st.attribution === "pass";
   if (!works) return "Not there yet.";
   const drift = st.drift === "pass" ? " It shrugs off drift." : " Drift still bites.";
-  const cost = st.readout === "pass" ? " And it's cheap to read." : " Reading it out still costs too much.";
+  const cost = st.readout === "pass" ? " And it's cheap to read." : " Cheap to read only with analog parts.";
   return "It multiplies." + drift + cost;
 }
 
@@ -232,7 +232,7 @@ function renderSummary(d) {
 
   const best = d.top[0];
   if (best) {
-    const levels = Math.round(Math.pow(2, best.effective_bits));
+    const levels = Math.round(Math.pow(2, best.held_out?.effective_bits ?? best.effective_bits));
     $("best-sentence").innerHTML = `<b>${best.f1} + ${best.f2} Hz</b> in. <b>${best.f1 + best.f2} Hz</b> out. Good to 1 part in <b>${fmtInt(levels)}</b>.${best.use_reference ? ` Reference at ${best.fr1} + ${best.fr2} Hz.` : ""}`;
   } else {
     $("best-sentence").textContent = "—";
@@ -247,8 +247,8 @@ function renderSummary(d) {
     }).join("")}</ul>`
     : `<p class="muted">The scorecard appears once there is data.</p>`;
 
-  const head = `<thead><tr><th class="num">#</th><th>Waves (Hz)</th><th class="num">Strength</th><th class="num">Listen (s)</th><th class="num">Detector bits</th><th>Reference</th><th class="num">Precision</th><th class="num">If drifting</th><th class="num">Energy</th><th class="num">Score</th></tr></thead>`;
-  $("top-table").innerHTML = head + `<tbody>${d.top.map((e, i) => `<tr><td class="num">${i + 1}</td><td>${e.f1} + ${e.f2}</td><td class="num">${fmt(e.drive, 2)}</td><td class="num">${e.duration}</td><td class="num">${e.adc_bits}</td><td>${e.use_reference ? `${e.fr1} + ${e.fr2}` : "—"}</td><td class="num">${fmt(e.effective_bits, 2)}</td><td class="num">${fmt(e.drift_bits, 2)}</td><td class="num">${fmtSci(e.energy)}</td><td class="num">${fmt(e.fitness, 3)}</td></tr>`).join("")}</tbody>`;
+  const head = `<thead><tr><th class="num">#</th><th>Waves (Hz)</th><th class="num">Strength</th><th class="num">Listen (s)</th><th class="num">Detector bits</th><th>Reference</th><th class="num">Precision</th><th class="num">If drifting</th><th class="num" title="Re-scored on unseen noise">Held out</th><th class="num">Energy</th><th class="num">Score</th></tr></thead>`;
+  $("top-table").innerHTML = head + `<tbody>${d.top.map((e, i) => `<tr><td class="num">${i + 1}</td><td>${e.f1} + ${e.f2}</td><td class="num">${fmt(e.drive, 2)}</td><td class="num">${e.duration}</td><td class="num">${e.adc_bits}</td><td>${e.use_reference ? `${e.fr1} + ${e.fr2}` : "—"}</td><td class="num">${fmt(e.effective_bits, 2)}</td><td class="num">${fmt(e.drift_bits, 2)}</td><td class="num">${e.held_out ? fmt(e.held_out.drift_bits, 2) : "—"}</td><td class="num">${fmtSci(e.energy)}</td><td class="num">${fmt(e.fitness, 3)}</td></tr>`).join("")}</tbody>`;
 }
 
 function render() {
@@ -307,6 +307,21 @@ function renderResonanceShape(study) {
     });
     $("res-shape-caption").textContent = `Grey: the material's peaks. Blue: where the best setup listens.`;
   }
+}
+
+// ---------- study 002: readout cost ------------------------------------------------------------
+
+function renderReadout(r) {
+  const g = String(r.pass_marks.analog_error);
+  const pct = (x) => `${(Number(x) * 100).toLocaleString(undefined, { maximumFractionDigits: 2 })}%`;
+  const okBits = (b) => (b >= r.pass_marks.bits ? `<b>${fmt(b, 1)}</b>` : `<span class="muted">${fmt(b, 1)}</span>`);
+  const last = r.rows[r.rows.length - 1];
+  $("readout-verdict").innerHTML = `Digital: <b>${fmtInt(Math.round(last.digital.cost))}</b> sums per product, never under ${Math.round(r.verdict.digital_floor_macs)} even in theory. The pass mark is ${r.pass_marks.macs_per_product}. Analog: <b>2</b>, and ${okBits(last.analog[g].bits)} bits with ${last.k} products, if its parts are accurate to ${pct(g)}.`;
+  const head = `<thead><tr><th class="num">Products at once</th><th class="num">Digital bits</th><th class="num">Digital sums / product</th>${Object.keys(last.analog).map((e) => `<th class="num">Analog bits (${pct(e)} error)</th>`).join("")}</tr></thead>`;
+  $("readout-table").innerHTML = head + `<tbody>${r.rows.map((row) => `<tr><td class="num">${row.k}</td><td class="num">${okBits(row.digital.bits)}</td><td class="num">${fmtInt(Math.round(row.digital.cost))}</td>${Object.values(row.analog).map((a) => `<td class="num">${okBits(a.bits)}</td>`).join("")}</tr>`).join("")}</tbody>`;
+  const x = r.exploratory;
+  const at = (list, v) => list.find((e) => e.value === v);
+  $("readout-real").innerHTML = `Real-world limits: carriers must share the readout's clock (1 part in 10<sup>5</sup> off costs ${fmt(x.freq_error[0].bits - at(x.freq_error, 1e-5).bits, 1)} bits), and each 10× weaker nonlinearity costs ${fmt(x.nonlinearity[0].bits - x.nonlinearity[1].bits, 1)} bits.`;
 }
 
 const COMPONENT_NAMES = { position: "Resonances move only", width: "Widths change only", strength: "Strengths change only" };
@@ -368,8 +383,18 @@ addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setT
   render();
   try {
     state.dispersion = await (await fetch("data/resonance.json")).json();
+    // Show held-out figures (unseen noise and drift scenarios) where the study has them.
+    for (const l of [...(state.dispersion.levels || []), ...(state.dispersion.components || [])]) {
+      if (l.ref_held_out != null) l.ref_drift_bits = l.ref_held_out;
+      if (l.plain_held_out != null) l.plain_drift_bits = l.plain_held_out;
+    }
   } catch (err) {
     console.error(err);
   }
   renderDispersion();
+  try {
+    renderReadout(await (await fetch("data/readout.json")).json());
+  } catch (err) {
+    console.error(err);
+  }
 })();

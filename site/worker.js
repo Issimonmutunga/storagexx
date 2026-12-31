@@ -10,7 +10,8 @@ let running = false;
 
 const BRIDGE = `
 import json
-from storagexx.discovery.evaluate import Candidate, Environment, Evaluation, Weights
+from storagexx.discovery.evaluate import Candidate, Environment, Evaluation, Weights, evaluate
+from storagexx.discovery.validate import held_out
 from storagexx.discovery.feasibility import assess
 from storagexx.discovery.plan import Plan
 from storagexx.discovery.search import EvolutionarySearch
@@ -19,7 +20,7 @@ FIELDS = ["effective_bits", "drift_bits", "rmse", "latency", "energy", "decoder_
           "collisions", "null_ratio", "null_control_ok", "fitness"]
 
 class Session:
-    def __init__(self, env, weights, seed, rows=None, generation=0, plan=None):
+    def __init__(self, env, weights, seed, rows=None, generation=0, plan=None, rescore=False):
         kw = {}
         if plan is not None:
             kw = dict(pop_size=plan.population, n_children=plan.population,
@@ -28,8 +29,16 @@ class Session:
         self.rows = []
         self.gens = []
         if rows:
-            self.rows = rows
-            evals = [self._to_eval(r) for r in rows]
+            if rescore:
+                # The run reports held-out scores; the search compares on its own seed. Re-score
+                # the starting setups on that seed so parents and children are compared alike.
+                evals = [evaluate(Candidate.from_dict(r), self.search.env, self.search.weights)
+                         for r in rows[:12]]
+                for e in evals:
+                    self._row(e, generation)
+            else:
+                self.rows = rows
+                evals = [self._to_eval(r) for r in rows]
             self.search.resume(evals, generation)
 
     def _row(self, e, generation):
@@ -68,7 +77,7 @@ def start_plan(env_json, weights_json, seed, rows_json, generation, plan_json):
     global session
     plan = Plan.from_dict(json.loads(plan_json))
     session = Session(json.loads(env_json), json.loads(weights_json), int(seed),
-                      json.loads(rows_json), int(generation), plan)
+                      json.loads(rows_json), int(generation), plan, rescore=True)
     seeded = [session._row(e, session.search.generation) for e in session.search.seed_candidates(plan.seeds)]
     best = max(session.search.population, key=lambda e: e.fitness)
     return json.dumps({"plan": plan.to_dict(), "seeded": seeded,
@@ -79,6 +88,11 @@ def best_json():
     best = max(session.search.population, key=lambda e: e.fitness)
     return json.dumps(dict(fitness=best.fitness, drift_bits=best.drift_bits,
                            effective_bits=best.effective_bits, **best.candidate.to_dict()))
+
+def validate(env_json, weights_json, rows_json):
+    """Score setups on the held-out panel (as the shared run does); returns rows."""
+    env, w = Environment.from_dict(json.loads(env_json)), Weights(**json.loads(weights_json))
+    return json.dumps([held_out(Candidate.from_dict(r), env, w).row() for r in json.loads(rows_json)])
 
 def start(env_json, weights_json, seed, rows_json="[]", generation=0):
     global session
@@ -117,6 +131,13 @@ function startPlan({ env, weights, seed, rows, generation, plan }) {
   const out = JSON.parse(fn(JSON.stringify(env), JSON.stringify(weights), seed, JSON.stringify(rows || []), generation || 0, JSON.stringify(plan || {})));
   fn.destroy();
   self.postMessage({ type: "plan-started", ...out });
+}
+
+function validate({ env, weights, rows }) {
+  const fn = py.globals.get("validate");
+  const out = JSON.parse(fn(JSON.stringify(env), JSON.stringify(weights), JSON.stringify(rows || [])));
+  fn.destroy();
+  self.postMessage({ type: "validated", rows: out });
 }
 
 // Run a planned session for a fixed number of generations (or until paused).
@@ -158,6 +179,7 @@ self.onmessage = async (ev) => {
     if (msg.type === "init") await init(msg.wheelUrl);
     else if (msg.type === "start") start(msg);
     else if (msg.type === "start-plan") startPlan(msg);
+    else if (msg.type === "validate") validate(msg);
     else if (msg.type === "run-plan") { if (!running) { running = true; planLoop(msg.limit); } }
     else if (msg.type === "run") { if (!running) { running = true; loop(msg.generations); } }
     else if (msg.type === "pause") running = false;
