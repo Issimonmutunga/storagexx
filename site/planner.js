@@ -82,7 +82,7 @@ export function devicePlan(state) {
   const hi = Math.min(LIMITS.f[1], Math.max(b.f1, b.f2, b.use_reference ? Math.max(b.fr1, b.fr2) : 0) + span);
   const di = LIMITS.durations.indexOf(b.duration);
   return {
-    rationale: stalled ? "Recent sessions stalled, so this one looks wider around the best setup." : "Refine the details around the current best setup.",
+    rationale: stalled ? "Stuck. Looking wider." : "Polishing the best setup.",
     generations: 20,
     mutation_rate: stalled ? 0.5 : 0.3,
     population: 16,
@@ -107,7 +107,7 @@ Genes and hard limits:
 - use_reference: true/false. A reference pair (fr1, fr2, ref_drive) rides alongside to cancel drift; fr1, fr2 integer Hz 5-160, distinct from f1/f2, fr1+fr2 != f1+f2.
 
 Reply with ONLY a JSON object:
-{"rationale": "<one plain sentence, at most 25 words, for a curious non-expert>",
+{"rationale": "<one catchy sentence, at most 8 words, for a curious non-expert>",
  "generations": <5-40>, "mutation_rate": <0.05-0.9>, "population": <8-32>,
  "focus": {"f_min": <Hz>, "f_max": <Hz>, "durations": [<subset of 0.5,1,2,4>], "drive_min": <>, "drive_max": <>, "bits_min": <>, "bits_max": <>, "reference": "any"|"on"|"off"},
  "seeds": [<up to 6 complete setups: {"f1","f2","duration","drive","adc_bits","use_reference","fr1","fr2","ref_drive"}>]}

@@ -10,6 +10,8 @@ best setups read out. Runs are stored in the database; a summary goes to
 site/data/resonance.json for the public site.
 
 Usage: python scripts/resonance_study.py [--generations 120] [--levels 0 0.25 0.5 1 2]
+       python scripts/resonance_study.py --only position --generations 300 --seeds 1 2 3
+         (reruns one component with several search seeds and updates its entry in the JSON)
 """
 
 from __future__ import annotations
@@ -66,9 +68,9 @@ COMPONENTS = {"position": "res_shift", "width": "res_width_drift", "strength": "
 
 
 def study_run(store: Store, weights: Weights, env: Environment, note: str, generations: int,
-              extra: dict) -> dict:
+              extra: dict, seed: int = 0) -> dict:
     rid = store.new_run(env, weights, note)
-    search = EvolutionarySearch(env, weights, seed=0)
+    search = EvolutionarySearch(env, weights, seed=seed)
     t0 = time.monotonic()
     for _ in range(generations):
         store.record(rid, search.step())
@@ -87,10 +89,15 @@ def main() -> None:
     p.add_argument("--levels", type=float, nargs="+", default=[0.0, 0.25, 0.5, 1.0, 2.0])
     p.add_argument("--db", default="runs/discovery.sqlite")
     p.add_argument("--out", default=str(ROOT / "site" / "data" / "resonance.json"))
+    p.add_argument("--only", choices=list(COMPONENTS), help="rerun just this component")
+    p.add_argument("--seeds", type=int, nargs="+", default=[0], help="search seeds (with --only)")
     args = p.parse_args()
 
     store = Store(args.db)
     weights = Weights()
+    if args.only:
+        rerun_component(store, weights, args)
+        return
     levels = []
     for k in args.levels:
         env = Environment(resonances=MEDIUM, **{key: k * v for key, v in UNIT.items()})
@@ -117,6 +124,30 @@ def main() -> None:
     }
     Path(args.out).write_text(json.dumps(payload, indent=1), encoding="utf-8")
     print(f"wrote {args.out}")
+
+
+def rerun_component(store: Store, weights: Weights, args: argparse.Namespace) -> None:
+    """Rerun one drift component with several seeds; keep the best and record every seed."""
+    key = COMPONENTS[args.only]
+    env = Environment(resonances=MEDIUM, **{key: UNIT[key]})
+    runs = [
+        study_run(store, weights, env, f"multi-resonance study: {args.only} only, seed {seed}",
+                  args.generations, {"component": args.only, key: UNIT[key], "seed": seed}, seed)
+        for seed in args.seeds
+    ]
+    best = max(runs, key=lambda r: r["ref_drift_bits"] or -1.0)
+    best = {**best, "generations": args.generations,
+            "seeds": [{k: r[k] for k in ("seed", "run_id", "plain_drift_bits", "ref_drift_bits",
+                                         "ref_share_top50")}
+                      | {"data_hz": r["best_ref"]["data_hz"] if r["best_ref"] else None,
+                         "ref_hz": r["best_ref"]["ref_hz"] if r["best_ref"] else None}
+                      for r in runs]}
+    out = Path(args.out)
+    payload = json.loads(out.read_text(encoding="utf-8"))
+    payload["components"] = [best if c["component"] == args.only else c
+                             for c in payload["components"]]
+    out.write_text(json.dumps(payload, indent=1), encoding="utf-8")
+    print(f"updated {args.only} in {out}")
 
 
 if __name__ == "__main__":

@@ -196,7 +196,7 @@ function engine() {
 }
 
 function onEngine(m, resolve, reject) {
-  if (m.type === "loading") status(`Waking the engine · ${m.stage.toLowerCase()}${engineReady ? "" : " (first time only, ~30 MB)"}`);
+  if (m.type === "loading") status(`Waking up${engineReady ? "" : " · first time only"}`);
   else if (m.type === "ready") { engineReady = true; resolve?.(); }
   else if (m.type === "plan-started") onPlanStarted(m);
   else if (m.type === "plan-generation") onGeneration(m);
@@ -221,7 +221,7 @@ async function lend() {
 
   let plan;
   if (key) {
-    status("Groq is reading the last run…");
+    status("Groq is thinking…");
     try {
       const model = await pickModel(key, store.get(KEY.model));
       store.set(KEY.model, model);
@@ -267,7 +267,7 @@ function onGeneration(m) {
   session.generation = m.generation.generation;
   if (m.best.fitness > (live || state.best).fitness) { live = m.best; renderReadout(); }
   const secs = (performance.now() - session.t0) / 1000;
-  status(`Calibrating on this device · round ${m.index} of ${m.limit} · ${session.rows.length} setups`);
+  status(`Calibrating · round ${m.index} of ${m.limit}`);
   if (secs > TIME_BUDGET_S) worker.postMessage({ type: "pause" });
 }
 
@@ -325,7 +325,7 @@ function showResult(before, after, n, seconds, s) {
   $("r-unit").textContent = gained > 1e-6 ? "calibration score" : "setups ruled out";
   $("r-detail").textContent = gained > 1e-6
     ? `Precision under drift ${before.drift_bits.toFixed(2)} → ${after.drift_bits.toFixed(2)} bits · ${n} setups in ${mins}`
-    : `No better setup this time, so the next plan knows where not to look · ${mins}`;
+    : `No gain. The next plan skips these · ${mins}`;
   $("r-plan").textContent = `${s.by === "this device" ? "Planned on this device" : `Planned by ${s.by}`}${s.note ? ` · ${s.note}` : ""}`;
   status("");
   $("plan-line").textContent = "";
@@ -357,7 +357,6 @@ function download(name, text) {
 function wire() {
   $("lend").addEventListener("click", lend);
   $("menu").addEventListener("click", () => openSheet(""));
-  $("foot-run").addEventListener("click", () => openSheet(""));
   $("result-close").addEventListener("click", hideResult);
   $("sheet-close").addEventListener("click", () => $("sheet").close());
   $("key-form").addEventListener("submit", (ev) => {

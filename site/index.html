@@ -24,7 +24,7 @@
 
     <section class="readout" aria-live="polite">
       <h1 class="headline">Bits that<br>hold steady</h1>
-      <p class="sub">Precision, out of 16, that a simulated wave material keeps while it drifts. Lend your device to push it further.</p>
+      <p class="sub">Precision that survives the drift.</p>
       <p class="values" id="values"></p>
       <button class="lend" id="lend" type="button">Lend this device</button>
       <p class="status" id="status"></p>
@@ -42,7 +42,6 @@
 
   <footer class="foot">
     <div><b>This device</b><span id="device">Not lent yet</span></div>
-    <div><b>Run file</b><button type="button" class="link" id="foot-run">Save or load</button></div>
     <div><b>Details</b><a href="lab.html">The full study</a></div>
     <div><b>Note</b><span>A simulation, not a lab result</span></div>
   </footer>
@@ -51,8 +50,8 @@
     <button class="sheet-close" id="sheet-close" type="button" aria-label="Close">×</button>
 
     <section class="key-intro">
-      <h2>Let Groq plan each session</h2>
-      <p>Groq reads the last run and writes the plan your device follows. Paste a free key from <a href="https://console.groq.com/keys" target="_blank" rel="noopener">console.groq.com</a>. It stays on this device and is sent only to Groq.</p>
+      <h2>Let Groq plan</h2>
+      <p>A free <a href="https://console.groq.com/keys" target="_blank" rel="noopener">Groq key</a> plans smarter. It never leaves this device, except to Groq.</p>
     </section>
 
     <form id="key-form" class="key-form" autocomplete="off">
@@ -60,14 +59,14 @@
       <input id="groq-key" type="password" spellcheck="false" placeholder="gsk_…">
       <div class="row">
         <button type="submit" class="solid">Save</button>
-        <button type="button" class="quiet" id="key-skip">Plan on this device instead</button>
+        <button type="button" class="quiet" id="key-skip">Skip</button>
       </div>
       <p class="hint"><span id="key-state"></span> <button type="button" class="link" id="key-forget">Forget key</button></p>
     </form>
 
     <section class="run">
       <h2>Run file</h2>
-      <p>Carry the run to another phone or laptop, or keep it.</p>
+      <p>Take your run anywhere.</p>
       <div class="row">
         <button type="button" class="quiet" id="save-run">Save run file</button>
         <label class="quiet file">Load run file<input type="file" id="load-run" accept=".txt,text/plain"></label>

@@ -89,7 +89,7 @@ body:not(.ready) .lend { opacity: 0.45; pointer-events: none; }
 
 /* ---------- foot: a quiet row of labels ---------- */
 .foot {
-  display: grid; grid-template-columns: repeat(4, auto); justify-content: start; gap: 12px clamp(28px, 6vw, 96px);
+  display: grid; grid-template-columns: repeat(3, auto); justify-content: start; gap: 12px clamp(28px, 6vw, 96px);
   padding: calc(var(--space) * 0.5) var(--space) calc(var(--space) * 0.6);
   font-size: 11.5px;
 }

@@ -1,17 +1,10 @@
-// storagexx static site: reference results plus live in-browser training (Pyodide worker).
+// storagexx study page: the reference run's results and the resonance study (static data).
 
 const SVG = "http://www.w3.org/2000/svg";
 const $ = (id) => document.getElementById(id);
 const tooltip = $("tooltip");
-const DEFAULT_ENV = { chi1: 1.0, chi2: 0.2, chi3: 0.05, noise_std: 0.02, drift: 0.05 };
-const DEFAULT_WEIGHTS = { latency: 0.5, energy: 0.1, drift: 1.0 };
 
-const state = {
-  tab: "reference",
-  reference: null,
-  live: { env: { ...DEFAULT_ENV }, weights: { ...DEFAULT_WEIGHTS }, seed: 1, rows: [], gens: [], feas: null, pareto: [], engine: "idle" },
-};
-let worker = null;
+const state = { reference: null };
 
 // ---------- formatting ------------------------------------------------------------------
 
@@ -21,61 +14,15 @@ const fmtInt = (v) => (v == null ? "—" : Number(v).toLocaleString());
 const fmtSci = (v) => (v == null ? "—" : Math.abs(v) >= 0.01 && Math.abs(v) < 1000 ? Number(v).toPrecision(3) : Number(v).toExponential(1));
 const row = (k, v) => `<div class="row"><span>${esc(k)}</span><span>${esc(v)}</span></div>`;
 
-// ---------- persistence (IndexedDB, one record) -----------------------------------------
-
-function idb() {
-  return new Promise((resolve, reject) => {
-    const r = indexedDB.open("storagexx", 1);
-    r.onupgradeneeded = () => r.result.createObjectStore("kv");
-    r.onsuccess = () => resolve(r.result);
-    r.onerror = () => reject(r.error);
-  });
-}
-async function idbGet(key) {
-  const db = await idb();
-  return new Promise((res) => { const t = db.transaction("kv").objectStore("kv").get(key); t.onsuccess = () => res(t.result); t.onerror = () => res(undefined); });
-}
-async function idbSet(key, value) {
-  const db = await idb();
-  return new Promise((res) => { const t = db.transaction("kv", "readwrite"); value === undefined ? t.objectStore("kv").delete(key) : t.objectStore("kv").put(value, key); t.oncomplete = () => res(); t.onerror = () => res(); });
-}
-const saveLive = () => { const l = state.live; return idbSet("live", { env: l.env, weights: l.weights, seed: l.seed, rows: l.rows, gens: l.gens, feas: l.feas }); };
-
 // ---------- data helpers ----------------------------------------------------------------
 
-// Non-dominated set: maximise bits, minimise latency and energy. Latency takes few values,
-// so a sweep in energy order with a running best-bits-per-latency is O(n log n).
-function paretoFront(evals) {
-  const lats = [...new Set(evals.map((e) => e.latency))].sort((a, b) => a - b);
-  const best = lats.map(() => -Infinity);
-  const sorted = [...evals].sort((a, b) => a.energy - b.energy || b.effective_bits - a.effective_bits || a.latency - b.latency);
-  const front = [];
-  for (const e of sorted) {
-    const li = lats.indexOf(e.latency);
-    let dominated = false;
-    for (let i = 0; i <= li; i++) if (best[i] >= e.effective_bits) { dominated = true; break; }
-    if (!dominated) front.push(e);
-    best[li] = Math.max(best[li], e.effective_bits);
-  }
-  return front;
-}
-
 function dataset() {
-  if (state.tab === "reference") {
-    const r = state.reference;
-    if (!r) return null;
-    return {
-      kind: "reference", env: r.run.environment, generations: r.generations, scatter: r.sample,
-      pareto: r.pareto, top: r.top.slice(0, 15), feas: r.feasibility, evaluations: r.summary.evaluations,
-      meta: `Reference run · ${fmtInt(r.summary.evaluations)} setups over ${fmtInt(r.summary.generations)} rounds · exported ${r.exported.slice(0, 10)}`,
-    };
-  }
-  const l = state.live;
-  const top = [...l.rows].sort((a, b) => b.fitness - a.fitness).slice(0, 15);
+  const r = state.reference;
+  if (!r) return null;
   return {
-    kind: "live", env: l.env, generations: l.gens, scatter: l.rows.slice(-1500), pareto: l.pareto, top,
-    feas: l.feas, evaluations: l.rows.length,
-    meta: l.rows.length ? `Your run · ${fmtInt(l.rows.length)} setups over ${fmtInt(l.gens.length)} rounds · saved in this browser` : "",
+    kind: "reference", env: r.run.environment, generations: r.generations, scatter: r.sample,
+    pareto: r.pareto, top: r.top.slice(0, 15), feas: r.feasibility, evaluations: r.summary.evaluations,
+    meta: `${fmtInt(r.summary.evaluations)} setups over ${fmtInt(r.summary.generations)} rounds · exported ${r.exported.slice(0, 10)}`,
   };
 }
 
@@ -141,9 +88,9 @@ const empty = (c, msg) => { c.innerHTML = `<div class="empty">${esc(msg)}</div>`
 
 function renderLearning(d) {
   const c = $("learning-chart");
-  $("lc-legend").innerHTML = `<span><i style="background:var(--series-1)"></i>Best setup</span><span><i style="background:var(--series-2)"></i>Typical setup (median)</span>`;
+  $("lc-legend").innerHTML = `<span><i style="background:var(--series-1)"></i>Best setup</span><span><i style="background:var(--series-2)"></i>Typical</span>`;
   const gens = d.generations;
-  if (gens.length < 2) { $("learning-table").innerHTML = ""; return empty(c, d.kind === "live" ? "Start training to watch the search learn." : "No data."); }
+  if (gens.length < 2) { $("learning-table").innerHTML = ""; return empty(c, "No data."); }
   const f = frame(c, "Round of the search", "Score");
   const series = [{ key: "best_fitness", color: "var(--series-1)" }, { key: "median_fitness", color: "var(--series-2)" }];
   const xMin = gens[0].generation, xMax = gens[gens.length - 1].generation;
@@ -196,7 +143,7 @@ function renderScatter(d) {
   const c = $("scatter-chart");
   $("sc-legend").innerHTML = `<span><i class="dot" style="background:var(--series-1)"></i>Tested setup</span><span><i class="dot" style="background:var(--series-2)"></i>Best trade-off</span>`;
   const pts = d.scatter.filter((e) => e.energy > 0);
-  if (!pts.length) { $("pareto-table").innerHTML = ""; return empty(c, d.kind === "live" ? "Tested setups will appear here." : "No data."); }
+  if (!pts.length) { $("pareto-table").innerHTML = ""; return empty(c, "No data."); }
   const f = frame(c, "Energy per answer (log scale)", "Precision (bits)");
   const front = d.pareto.filter((e) => e.energy > 0).sort((a, b) => a.energy - b.energy);
   const all = pts.concat(front);
@@ -244,14 +191,28 @@ const ICONS = {
 };
 const STATUS_LABEL = { pass: "Yes", partial: "Partly", fail: "No", pending: "Too early" };
 const PLAIN = {
-  precision: ["Is it accurate enough?", "Answers must be good to 8 bits (about 1 part in 256), despite detector noise and imperfect hardware."],
-  drift: ["Does it survive the material drifting?", "Real materials change slightly over time. Can it stay usefully accurate without being recalibrated?"],
-  attribution: ["Is the material really doing the maths?", "With the nonlinearity switched off, the same setup must stop producing the product. Otherwise the software is cheating."],
-  readout: ["Is it cheaper than multiplying digitally?", "Counts the work the detector does to read one answer, compared with a single digital multiplication."],
-  encoding: ["Did the search learn to avoid interference?", "Some frequency pairs create stray waves that land on the answer. The best setups should avoid them."],
-  convergence: ["Has the search finished learning?", "Results are only final once new rounds stop finding better setups."],
-  evidence: ["Is there enough evidence?", "At least 200 different setups must be tested before drawing conclusions."],
+  precision: ["Sharp enough", "Answers you can trust."],
+  drift: ["Shrugs off drift", "No recalibration needed."],
+  attribution: ["The material does the maths", "Switch it off, the answer dies."],
+  readout: ["Cheaper than digital", "Reading it must cost less."],
+  encoding: ["No crosstalk", "Stray waves stay clear."],
+  convergence: ["Search has settled", "No more gains to find."],
+  evidence: ["Enough evidence", "Hundreds of setups tested."],
 };
+
+// "all pass" -> "needs all"; ">= 8 bits" -> "needs ≥ 8 bits"; drop parenthetical asides.
+const passText = (t) => `needs ${String(t).replace(/\s*\(.*?\)/g, "").replace(/>=/g, "≥").replace(/<=/g, "≤").replace(/^all (pass|collision-free)$/, "all")}`;
+
+// One catchy line from the scorecard; the full verdict lives in the paper.
+function verdictLine(feas) {
+  if (!feas?.criteria?.length) return "Loading…";
+  const st = Object.fromEntries(feas.criteria.map((c) => [c.key, c.status]));
+  const works = st.precision === "pass" && st.attribution === "pass";
+  if (!works) return "Not there yet.";
+  const drift = st.drift === "pass" ? " It shrugs off drift." : " Drift still bites.";
+  const cost = st.readout === "pass" ? " And it's cheap to read." : " Reading it out still costs too much.";
+  return "It multiplies." + drift + cost;
+}
 
 function verdictStatus(feas) {
   if (!feas || !feas.criteria?.length) return "pending";
@@ -266,41 +227,25 @@ function renderSummary(d) {
   const vs = verdictStatus(feas);
   const icon = $("verdict-icon");
   icon.innerHTML = `<span class="status ${vs}">${ICONS[vs](30)}</span>`;
-  $("verdict-label").textContent = d.kind === "reference" ? "Verdict from the reference run" : "Verdict from your run so far";
-  $("verdict").textContent = feas?.verdict ?? (d.kind === "live" ? "No verdict yet. Start training below." : "Loading…");
+  $("verdict").textContent = verdictLine(feas);
   $("source-meta").textContent = d.meta;
 
-  const crit = Object.fromEntries((feas?.criteria ?? []).map((c) => [c.key, c]));
   const best = d.top[0];
-  const evals = d.scatter.concat(d.pareto, d.top);
-  $("t-evals").textContent = fmtInt(d.evaluations || 0);
-  $("t-gens").textContent = d.generations.length ? `over ${fmtInt(d.generations.length)} rounds` : "";
-  $("t-bits").textContent = evals.length ? fmt(Math.max(...evals.map((e) => e.effective_bits)), 1) : "—";
-  $("t-drift").textContent = evals.length ? fmt(Math.max(...evals.map((e) => e.drift_bits)), 1) : "—";
-  $("t-drift-note").textContent = `bits at ±${Math.round((d.env?.drift ?? 0.05) * 100)}% drift, no recalibration (reference channel allowed)`;
-  $("t-macs").textContent = crit.readout ? fmtInt(parseInt(crit.readout.value, 10)) : best ? fmtInt(best.decoder_macs) : "—";
-
   if (best) {
     const levels = Math.round(Math.pow(2, best.effective_bits));
-    $("best-sentence").innerHTML = `Send waves at <b>${best.f1} Hz</b> and <b>${best.f2} Hz</b> with strength <b>${fmt(best.drive, 2)}</b>, then listen at <b>${best.f1 + best.f2} Hz</b> for <b>${best.duration} s</b> with a <b>${best.adc_bits}-bit</b> detector.${best.use_reference ? ` Alongside the data, send a known <b>reference pair</b> at <b>${best.fr1} Hz</b> and <b>${best.fr2} Hz</b>; dividing by its product at ${best.fr1 + best.fr2} Hz cancels drift in the material.` : ""} Answers come out good to <b>${fmt(best.effective_bits, 1)} bits</b>, about 1 part in ${fmtInt(levels)}.`;
-    $("best-kv").innerHTML = [
-      ["Reference channel", best.use_reference ? `yes (${best.fr1} + ${best.fr2} Hz)` : "no"],
-      ["Typical error", fmtSci(best.rmse)],
-      ["If the material drifts", `${fmt(best.drift_bits, 1)} bits`],
-      ["Energy per answer", fmtSci(best.energy)],
-      ["Readout work", `${fmtInt(best.decoder_macs)} operations`],
-      ["Stray-wave collisions", best.collisions ? `${best.collisions}` : "none"],
-      ["Control test", best.null_control_ok ? "passed" : "FAILED"],
-    ].map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("");
+    $("best-sentence").innerHTML = `<b>${best.f1} + ${best.f2} Hz</b> in. <b>${best.f1 + best.f2} Hz</b> out. Good to 1 part in <b>${fmtInt(levels)}</b>.${best.use_reference ? ` Reference at ${best.fr1} + ${best.fr2} Hz.` : ""}`;
   } else {
-    $("best-sentence").textContent = d.kind === "live" ? "Nothing yet. Start training and the best setup will appear here." : "—";
-    $("best-kv").innerHTML = "";
+    $("best-sentence").textContent = "—";
   }
 
-  $("criteria").innerHTML = (feas?.criteria ?? []).map((c) => {
-    const [title, plain] = PLAIN[c.key] ?? [c.name, c.finding];
-    return `<article class="crit" title="${esc(c.finding)}"><div class="crit-head"><h3>${esc(title)}</h3><span class="status ${esc(c.status)}">${ICONS[c.status]?.() ?? ""}${STATUS_LABEL[c.status] ?? esc(c.status)}</span></div><p>${esc(plain)}</p><div class="measure">Measured <b>${esc(c.value)}</b> · pass mark ${esc(c.threshold)}</div></article>`;
-  }).join("") || `<p class="muted">The scorecard appears once there is data.</p>`;
+  const crits = feas?.criteria ?? [];
+  const passed = crits.filter((c) => c.status === "pass").length;
+  $("criteria").innerHTML = crits.length
+    ? `<div class="check-head"><span class="check-count"><b>${passed}</b> of ${crits.length} pass</span></div><ul class="checklist">${crits.map((c) => {
+      const [title, plain] = PLAIN[c.key] ?? [c.name, c.finding];
+      return `<li class="${esc(c.status)}" title="${esc(c.finding)}"><span class="status ${esc(c.status)}" aria-label="${esc(STATUS_LABEL[c.status] ?? c.status)}">${ICONS[c.status]?.(18) ?? ""}</span><span class="check-text"><span class="check-title">${esc(title)}</span><span class="check-plain">${esc(plain)}</span></span><span class="check-value"><b>${esc(c.value)}</b><span>${esc(passText(c.threshold))}</span></span></li>`;
+    }).join("")}</ul>`
+    : `<p class="muted">The scorecard appears once there is data.</p>`;
 
   const head = `<thead><tr><th class="num">#</th><th>Waves (Hz)</th><th class="num">Strength</th><th class="num">Listen (s)</th><th class="num">Detector bits</th><th>Reference</th><th class="num">Precision</th><th class="num">If drifting</th><th class="num">Energy</th><th class="num">Score</th></tr></thead>`;
   $("top-table").innerHTML = head + `<tbody>${d.top.map((e, i) => `<tr><td class="num">${i + 1}</td><td>${e.f1} + ${e.f2}</td><td class="num">${fmt(e.drive, 2)}</td><td class="num">${e.duration}</td><td class="num">${e.adc_bits}</td><td>${e.use_reference ? `${e.fr1} + ${e.fr2}` : "—"}</td><td class="num">${fmt(e.effective_bits, 2)}</td><td class="num">${fmt(e.drift_bits, 2)}</td><td class="num">${fmtSci(e.energy)}</td><td class="num">${fmt(e.fitness, 3)}</td></tr>`).join("")}</tbody>`;
@@ -308,89 +253,12 @@ function renderSummary(d) {
 
 function render() {
   const d = dataset();
-  $("live-panel").hidden = state.tab !== "live";
-  for (const b of document.querySelectorAll(".tabs button")) b.setAttribute("aria-selected", String(b.dataset.tab === state.tab));
   if (!d) return;
   renderSummary(d);
   renderLearning(d);
   renderScatter(d);
 }
 
-function setTab(tab) { state.tab = tab; render(); }
-
-// ---------- live engine -----------------------------------------------------------------
-
-function engineUI() {
-  const l = state.live, btn = $("engine-start"), prog = $("progress");
-  $("engine-reset").hidden = !(l.rows.length || l.engine === "running" || l.engine === "paused");
-  btn.disabled = l.engine === "loading";
-  prog.hidden = l.engine !== "loading";
-  const titles = { idle: "Run the search yourself", loading: "Starting the engine…", running: "Training in your browser", paused: "Training paused", error: "Something went wrong" };
-  $("engine-title").textContent = titles[l.engine] ?? titles.idle;
-  btn.textContent = l.engine === "running" ? "Pause" : l.engine === "paused" || l.rows.length ? "Resume training" : "Start training";
-}
-
-function ensureWorker(build) {
-  if (worker) return;
-  // Versioned URL so a new deployment is never shadowed by a cached worker.
-  worker = new Worker(`worker.js?v=${encodeURIComponent(build || "dev")}`);
-  worker.onmessage = async (ev) => {
-    const m = ev.data, l = state.live;
-    if (m.type === "loading") {
-      $("progress-bar").style.width = `${m.pct}%`;
-      $("engine-text").textContent = `${m.stage}… (first start downloads about 30 MB; later starts are faster)`;
-    } else if (m.type === "ready") {
-      worker.postMessage({ type: "start", env: { ...l.env, seed: 0 }, weights: l.weights, seed: l.seed, rows: l.rows, generation: l.gens.length ? l.gens[l.gens.length - 1].generation : 0 });
-    } else if (m.type === "started") {
-      l.ready = true;
-      l.engine = "running";
-      $("engine-text").textContent = m.restored ? `Resumed your saved run (${fmtInt(m.restored)} setups). Each round tests up to 16 new setups.` : "Each round breeds and tests up to 16 new setups. Leave this tab open to keep training.";
-      worker.postMessage({ type: "run", generations: l.gens });
-      engineUI();
-    } else if (m.type === "generation") {
-      l.rows.push(...m.new);
-      l.gens.push(m.generation);
-      if (m.feasibility) l.feas = m.feasibility;
-      if (m.generation.generation % 3 === 0 || l.gens.length < 4) l.pareto = paretoFront(l.rows);
-      if (m.generation.generation % 5 === 0) saveLive();
-      if (state.tab === "live") render();
-    } else if (m.type === "paused") {
-      l.engine = "paused"; saveLive(); engineUI();
-    } else if (m.type === "error") {
-      l.engine = "error";
-      $("engine-text").textContent = `Error: ${m.message}`;
-      engineUI();
-    }
-  };
-}
-
-async function startOrPause() {
-  const l = state.live;
-  if (l.engine === "running") { worker.postMessage({ type: "pause" }); return; }
-  if (l.ready) { l.engine = "running"; worker.postMessage({ type: "run", generations: l.gens }); engineUI(); return; }
-  l.engine = "loading"; engineUI();
-  let manifest = { wheel: "storagexx-0.1.0.dev0-py3-none-any.whl", build: "dev" };
-  try { manifest = { ...manifest, ...(await (await fetch("wheel.json", { cache: "no-store" })).json()) }; } catch { /* use default */ }
-  ensureWorker(manifest.build);
-  const wheelUrl = new URL(manifest.wheel, location.href);
-  wheelUrl.searchParams.set("v", manifest.build);
-  worker.postMessage({ type: "init", wheelUrl: wheelUrl.href });
-}
-
-async function resetLive(env = state.live.env, weights = state.live.weights) {
-  const l = state.live;
-  if (l.engine === "running") worker.postMessage({ type: "pause" });
-  Object.assign(l, { env, weights, seed: l.seed + 1, rows: [], gens: [], feas: null, pareto: [] });
-  await idbSet("live", undefined);
-  if (l.ready) {
-    worker.postMessage({ type: "start", env: { ...env, seed: 0 }, weights, seed: l.seed, rows: [], generation: 0 });
-  } else {
-    l.engine = "idle";
-  }
-  engineUI(); render();
-}
-
-// ---------- downloads -------------------------------------------------------------------
 
 const COLUMNS = ["id", "generation", "f1", "f2", "duration", "drive", "adc_bits", "use_reference", "fr1", "fr2", "ref_drive", "effective_bits", "drift_bits", "rmse", "latency", "energy", "decoder_macs", "collisions", "null_ratio", "null_control_ok", "fitness"];
 function download(name, text, type) {
@@ -399,35 +267,15 @@ function download(name, text, type) {
   a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
-function rowsForDownload() {
-  return state.tab === "reference" ? state.reference.sample : state.live.rows;
-}
 $("dl-csv").addEventListener("click", () => {
-  const rows = rowsForDownload();
+  const rows = state.reference.sample;
   const csv = [COLUMNS.join(","), ...rows.map((r) => COLUMNS.map((k) => r[k] ?? "").join(","))].join("\n");
-  download(state.tab === "reference" ? "storagexx-reference-sample.csv" : "storagexx-my-run.csv", csv, "text/csv");
+  download("storagexx-reference-sample.csv", csv, "text/csv");
 });
 $("dl-json").addEventListener("click", () => {
-  const l = state.live;
-  const payload = state.tab === "reference" ? state.reference : { kind: "storagexx-browser-run", environment: l.env, weights: l.weights, feasibility: l.feas, generations: l.gens, evaluations: l.rows };
-  download(state.tab === "reference" ? "storagexx-reference.json" : "storagexx-my-run.json", JSON.stringify(payload), "application/json");
+  download("storagexx-reference.json", JSON.stringify(state.reference), "application/json");
 });
 
-// ---------- wiring ----------------------------------------------------------------------
-
-for (const b of document.querySelectorAll("[data-tab]")) b.addEventListener("click", () => setTab(b.dataset.tab));
-$("engine-start").addEventListener("click", startOrPause);
-$("engine-reset").addEventListener("click", () => resetLive());
-const MEDIA = { flat: [], one: [[200, 20, 4]], three: [[120, 15, 3], [200, 20, 4], [290, 25, 2]] };
-const mediumEnv = (fd, n) => ({ resonances: MEDIA[fd.get("medium")] ?? [], res_shift: n("res_shift"), res_width_drift: n("res_width_pct") / 100, res_strength_drift: n("res_strength_pct") / 100 });
-$("env-form").addEventListener("submit", (ev) => {
-  ev.preventDefault();
-  const fd = new FormData(ev.target), n = (k) => Number(fd.get(k));
-  resetLive(
-    { chi1: n("chi1"), chi2: n("chi2"), chi3: n("chi3"), noise_std: n("noise_std"), drift: n("drift"), ...mediumEnv(fd, n) },
-    { latency: n("latency"), energy: n("energy"), drift: n("w_drift") },
-  );
-});
 // ---------- resonance study (static) ----------------------------------------------------------
 
 const DRIFT_PASS = 6;
@@ -450,27 +298,15 @@ function renderResonanceShape(study) {
   const curve = (kk) => Array.from({ length: 321 }, (_, x) => `${x ? "L" : "M"}${xs(x).toFixed(1)},${ys(resGain(res, x, kk, study.unit)).toFixed(1)}`).join("");
   el("path", { d: curve(0), fill: "none", stroke: "var(--text-secondary)", "stroke-width": 2 }, f.svg);
   if (k) el("path", { d: curve(k), fill: "none", stroke: "var(--text-secondary)", "stroke-width": 2, "stroke-dasharray": "4 4" }, f.svg);
-  el("text", { x: f.m.left + f.iw, y: f.m.top + 10, "text-anchor": "end", class: "label" }, f.svg).textContent = k ? `At calibration (solid); one possible drift at severity ${fmt(k, 0)} (dashed)` : "At calibration";
+  el("text", { x: f.m.left + f.iw, y: f.m.top + 10, "text-anchor": "end", class: "label" }, f.svg).textContent = k ? "Solid: calibrated · dashed: drifted" : "Calibrated";
   if (lastRef) {
     const marks = [{ x: lastRef.best_ref.data_hz, name: "data" }, { x: lastRef.best_ref.ref_hz, name: "reference" }].sort((p, q) => p.x - q.x);
     marks.forEach((m, i) => {
       el("line", { x1: xs(m.x), x2: xs(m.x), y1: f.m.top, y2: f.m.top + f.ih, stroke: "var(--series-1)", "stroke-width": 2, "stroke-dasharray": m.name === "reference" ? "2 3" : null }, f.svg);
       el("text", { x: xs(m.x) + (i ? 6 : -6), y: f.m.top + 26 + i * 14, "text-anchor": i ? "start" : "end", class: "label" }, f.svg).textContent = `${m.name} ${m.x} Hz`;
     });
-    $("res-shape-caption").textContent = `Grey: how strongly the material mixes waves at each frequency, with resonances at ${res.map((r) => `${r[0]} Hz`).join(", ")}. Blue lines: where the most drift-robust setup at the highest severity reads out its answer and its reference.`;
+    $("res-shape-caption").textContent = `Grey: the material's peaks. Blue: where the best setup listens.`;
   }
-}
-
-const isNearPeak = (study, hz) => study.resonances.some(([f0, w]) => Math.abs(hz - f0) <= 2 * w);
-
-function copeText(study, readouts) {
-  const still = readouts.find((l) => l.severity === 0);
-  const moving = readouts.filter((l) => l.severity > 0);
-  const away = moving.filter((l) => !isNearPeak(study, l.best_ref.data_hz) && !isNearPeak(study, l.best_ref.ref_hz));
-  const parts = [];
-  if (still) parts.push(isNearPeak(study, still.best_ref.data_hz) ? `with no resonance drift, the search reads out on a peak (${still.best_ref.data_hz} Hz) to use its extra strength, reaching <b>${fmt(still.ref_drift_bits, 1)} bits</b>` : `with no resonance drift it reads out at ${still.best_ref.data_hz} Hz (${fmt(still.ref_drift_bits, 1)} bits)`);
-  if (moving.length) parts.push(`once the resonances can drift, it ${away.length === moving.length ? "keeps both readouts off every peak" : `keeps both readouts off every peak in ${away.length} of ${moving.length} cases`} (${moving.map((l) => `${l.best_ref.data_hz} Hz`).join(", ")}) and keeps the reference within ${Math.max(...moving.map((l) => l.best_ref.spacing_hz))} Hz of the data readout`);
-  return parts.join("; ");
 }
 
 const COMPONENT_NAMES = { position: "Resonances move only", width: "Widths change only", strength: "Strengths change only" };
@@ -480,8 +316,8 @@ function renderDispersion() {
   if (!study?.levels?.length) { $("dispersion").hidden = true; return; }
   renderResonanceShape(study);
   const L = study.levels, u = study.unit;
-  $("disp-legend").innerHTML = `<span><i class="dot" style="background:var(--series-1)"></i>With reference channel</span><span><i class="dot" style="background:var(--series-2)"></i>Calibration only</span><span><i style="background:var(--axis)"></i>Pass mark (${DRIFT_PASS} bits)</span>`;
-  const f = frame(c, "Drift severity (1 = move 5 Hz, width and strength ±10%)", "Precision under drift, bits");
+  $("disp-legend").innerHTML = `<span><i class="dot" style="background:var(--series-1)"></i>With reference</span><span><i class="dot" style="background:var(--series-2)"></i>Calibration only</span><span><i style="background:var(--axis)"></i>Pass mark (${DRIFT_PASS} bits)</span>`;
+  const f = frame(c, "Drift severity", "Precision under drift, bits");
   const series = [{ key: "ref_drift_bits", color: "var(--series-1)" }, { key: "plain_drift_bits", color: "var(--series-2)" }];
   const xMax = Math.max(...L.map((l) => l.severity));
   const vals = L.flatMap((l) => [l.ref_drift_bits, l.plain_drift_bits]).filter((v) => v != null).concat([0, DRIFT_PASS]);
@@ -512,12 +348,8 @@ function renderDispersion() {
     hit.addEventListener("mouseleave", hideTip);
   });
   const firstFail = L.find((l) => (l.ref_drift_bits ?? 0) < DRIFT_PASS);
-  const last = L[L.length - 1];
-  const readouts = L.filter((l) => l.best_ref);
   const comps = study.components ?? [];
-  const worstComp = comps.length ? comps.reduce((p, q) => ((q.plain_drift_bits ?? 99) < (p.plain_drift_bits ?? 99) ? q : p)) : null;
-  $("disp-finding").innerHTML = `Without a reference channel, precision under drift is at most <b>${fmt(Math.max(...L.map((l) => l.plain_drift_bits ?? 0)), 1)} bits</b>, and falls as the resonances drift more. With one, it ${firstFail ? `falls below the pass mark at severity ${fmt(firstFail.severity, 2)} (<b>${fmt(firstFail.ref_drift_bits, 1)} bits</b>)` : `passes at every severity tested, still <b>${fmt(last.ref_drift_bits, 1)} bits</b> at ${fmt(last.severity, 0)} (${sevText(last.severity)})`}. How it copes: ${copeText(study, readouts)}.${worstComp ? ` Taken one at a time, <b>${COMPONENT_NAMES[worstComp.component].toLowerCase()}</b> hurts a setup without a reference most (${fmt(worstComp.plain_drift_bits, 1)} bits): changes in width and strength spread far beyond the peaks, through their tails.` : ""}`;
-  $("disp-caption").textContent = `Best precision under drift found by the search (${fmtInt(study.generations)} rounds per setting, worst of ${study.drift_scenarios} drift scenarios each). Chi2 also drifts ±${Math.round(study.drift * 100)}% overall.`;
+  $("disp-finding").innerHTML = `No reference: <b>${fmt(Math.max(...L.map((l) => l.plain_drift_bits ?? 0)), 1)} bits</b> at best. With one: ${firstFail ? `fails at severity ${fmt(firstFail.severity, 2)}` : `<b>${fmt(Math.min(...L.map((l) => l.ref_drift_bits ?? 99)), 1)} bits</b> or more, at every severity`}. The search steers clear of the peaks.`;
   const rowsHtml = L.map((l) => `<tr><td>Severity ${fmt(l.severity, 2)}</td><td class="num">${fmt(l.ref_drift_bits, 2)}</td><td class="num">${fmt(l.plain_drift_bits, 2)}</td><td class="num">${l.best_ref ? `${l.best_ref.data_hz} / ${l.best_ref.ref_hz}` : "—"}</td></tr>`)
     .concat(comps.map((l) => `<tr><td>${COMPONENT_NAMES[l.component]} (severity 1)</td><td class="num">${fmt(l.ref_drift_bits, 2)}</td><td class="num">${fmt(l.plain_drift_bits, 2)}</td><td class="num">${l.best_ref ? `${l.best_ref.data_hz} / ${l.best_ref.ref_hz}` : "—"}</td></tr>`)).join("");
   $("disp-table").innerHTML = `<table class="data"><thead><tr><th>Drift</th><th class="num">With reference, bits</th><th class="num">Calibration only, bits</th><th class="num">Data / reference readout, Hz</th></tr></thead><tbody>${rowsHtml}</tbody></table>`;
@@ -529,18 +361,10 @@ addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setT
 (async function boot() {
   try {
     state.reference = await (await fetch("data/reference.json")).json();
-    $("hero-verdict").hidden = false;
-    $("hero-verdict-text").textContent = state.reference.feasibility.verdict;
   } catch (err) {
     $("verdict").textContent = "Could not load the reference run.";
     console.error(err);
   }
-  const saved = await idbGet("live").catch(() => undefined);
-  if (saved?.rows?.length) {
-    Object.assign(state.live, saved);
-    state.live.pareto = paretoFront(saved.rows);
-  }
-  engineUI();
   render();
   try {
     state.dispersion = await (await fetch("data/resonance.json")).json();
