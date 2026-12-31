@@ -42,6 +42,16 @@ from storagexx.discovery.space import Candidate, repair
 log = logging.getLogger("storagexx.shared")
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def default_reference() -> Path:
+    """The starting run: next to the source when editable, else in the working directory
+    (a host such as Render installs the package into site-packages and runs from the repo)."""
+    for base in (ROOT, Path.cwd()):
+        path = base / "site" / "data" / "reference.json"
+        if path.exists():
+            return path
+    raise FileNotFoundError("site/data/reference.json not found; set REFERENCE_PATH")
 GENES = ["f1", "f2", "duration", "drive", "adc_bits", "use_reference", "fr1", "fr2", "ref_drive"]
 SCORES = ["effective_bits", "drift_bits", "rmse", "latency", "energy", "decoder_macs",
           "collisions", "null_ratio", "null_control_ok", "fitness"]
@@ -304,7 +314,7 @@ def create_app(file: GitHubFile | None = None, reference_path: Path | None = Non
 
     def run() -> SharedRun:
         if "run" not in holder:
-            holder["run"] = load_run(file, reference_path or ROOT / "site" / "data" / "reference.json")
+            holder["run"] = load_run(file, reference_path or default_reference())
         return holder["run"]
 
     @app.get("/health")
