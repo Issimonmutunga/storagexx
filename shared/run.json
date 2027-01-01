@@ -304,6 +304,48 @@
    "use_reference": 1,
    "fr1": 90,
    "fr2": 116,
+   "ref_drive": 3.3965749072652507,
+   "rmse": 0.007145180415952951,
+   "latency": 0.5,
+   "energy": 8.483351292494643,
+   "decoder_macs": 1002,
+   "collisions": 0,
+   "null_ratio": 16.08445708167105,
+   "effective_bits": 10.441471214994287,
+   "drift_bits": 10.362768847984484,
+   "fitness": 10.555580927686266,
+   "null_control_ok": 1
+  },
+  {
+   "f1": 108,
+   "f2": 122,
+   "duration": 0.5,
+   "drive": 4.0,
+   "adc_bits": 16,
+   "use_reference": 1,
+   "fr1": 90,
+   "fr2": 116,
+   "ref_drive": 3.3195842236729556,
+   "rmse": 0.0071532895632929255,
+   "latency": 0.5,
+   "energy": 8.224810451191857,
+   "decoder_macs": 1002,
+   "collisions": 0,
+   "null_ratio": 19.916275488915506,
+   "effective_bits": 10.44169382752647,
+   "drift_bits": 10.358174450862217,
+   "fitness": 10.55549220472821,
+   "null_control_ok": 1
+  },
+  {
+   "f1": 100,
+   "f2": 130,
+   "duration": 0.5,
+   "drive": 4.0,
+   "adc_bits": 16,
+   "use_reference": 1,
+   "fr1": 90,
+   "fr2": 116,
    "ref_drive": 3.403758639042673,
    "effective_bits": 10.4465132371512,
    "drift_bits": 10.362987425654476,
@@ -527,6 +569,27 @@
    "fitness": 10.545469734603062
   },
   {
+   "f1": 100,
+   "f2": 130,
+   "duration": 0.5,
+   "drive": 4.0,
+   "adc_bits": 15,
+   "use_reference": 1,
+   "fr1": 90,
+   "fr2": 116,
+   "ref_drive": 3.3195842236729556,
+   "rmse": 0.0073302492354218,
+   "latency": 0.5,
+   "energy": 8.224810451191859,
+   "decoder_macs": 1002,
+   "collisions": 0,
+   "null_ratio": 32.43858278525281,
+   "effective_bits": 10.437757097446365,
+   "drift_bits": 10.339247659731276,
+   "fitness": 10.536565413597272,
+   "null_control_ok": 1
+  },
+  {
    "f1": 108,
    "f2": 122,
    "duration": 0.5,
@@ -630,69 +693,6 @@
    "null_ratio": 7.419946648431948,
    "null_control_ok": 1,
    "fitness": 10.50311378493761
-  },
-  {
-   "f1": 100,
-   "f2": 130,
-   "duration": 0.5,
-   "drive": 4.0,
-   "adc_bits": 16,
-   "use_reference": 1,
-   "fr1": 96,
-   "fr2": 116,
-   "ref_drive": 3.5,
-   "rmse": 0.0074244700259251135,
-   "latency": 0.5,
-   "energy": 8.83999074216267,
-   "decoder_macs": 1002,
-   "collisions": 0,
-   "null_ratio": 29.635422164130432,
-   "effective_bits": 10.390703150774092,
-   "drift_bits": 10.31020400033105,
-   "fitness": 10.497023097901655,
-   "null_control_ok": 1
-  },
-  {
-   "f1": 50,
-   "f2": 52,
-   "duration": 0.5,
-   "drive": 4.0,
-   "adc_bits": 16,
-   "use_reference": 1,
-   "fr1": 20,
-   "fr2": 54,
-   "ref_drive": 3.5,
-   "rmse": 0.007329196925502892,
-   "latency": 0.5,
-   "energy": 8.83999074216267,
-   "decoder_macs": 1002,
-   "collisions": 0,
-   "null_ratio": 28.40729694369961,
-   "effective_bits": 10.378216815919295,
-   "drift_bits": 10.30881372240168,
-   "fitness": 10.495632819972286,
-   "null_control_ok": 1
-  },
-  {
-   "f1": 100,
-   "f2": 130,
-   "duration": 0.5,
-   "drive": 4.0,
-   "adc_bits": 16,
-   "use_reference": 1,
-   "fr1": 90,
-   "fr2": 122,
-   "ref_drive": 3.443681169488755,
-   "rmse": 0.007545455151089998,
-   "latency": 0.5,
-   "energy": 8.644460740708396,
-   "decoder_macs": 1002,
-   "collisions": 0,
-   "null_ratio": 17.91083163749589,
-   "effective_bits": 10.377444088750572,
-   "drift_bits": 10.303731070610171,
-   "fitness": 10.493804990849876,
-   "null_control_ok": 1
   }
  ],
  "best": {
@@ -770,12 +770,18 @@
    "fitness": 10.574645281306678,
    "drift_bits": 10.408525028499469,
    "by": "device"
+  },
+  {
+   "at": "2027-01-01T04:53:22+00:00",
+   "fitness": 10.574645281306678,
+   "drift_bits": 10.408525028499469,
+   "by": "device"
   }
  ],
  "totals": {
-  "sessions": 7,
-  "setups": 1770,
-  "seconds": 252.89099999999257
+  "sessions": 8,
+  "setups": 2478,
+  "seconds": 312.53019999999253
  },
  "plans": [
   {
@@ -833,11 +839,19 @@
    "gained": 0.0,
    "setups": 56,
    "focusText": "20-50 Hz, 0.5 s, drive 3.50-4.00, 14-16 bits, with reference"
+  },
+  {
+   "at": "2027-01-01T04:53:22+00:00",
+   "by": "Groq (openai/gpt-oss-120b)",
+   "rationale": "Broaden frequencies, test longer windows",
+   "gained": 0.0,
+   "setups": 708,
+   "focusText": "80-150 Hz, 0.5/1 s, drive 2.50-4.00, 14-16 bits, reference optional"
   }
  ],
  "shared": {
-  "rev": 8,
-  "updated": "2027-01-01T04:50:36+00:00"
+  "rev": 9,
+  "updated": "2027-01-01T04:53:22+00:00"
  },
  "scoring": "held-out:101-103x200"
 }
