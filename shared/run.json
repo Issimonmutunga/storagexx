@@ -653,6 +653,27 @@
    "null_control_ok": 1
   },
   {
+   "f1": 50,
+   "f2": 52,
+   "duration": 0.5,
+   "drive": 4.0,
+   "adc_bits": 16,
+   "use_reference": 1,
+   "fr1": 20,
+   "fr2": 54,
+   "ref_drive": 3.5,
+   "rmse": 0.007329196925502892,
+   "latency": 0.5,
+   "energy": 8.83999074216267,
+   "decoder_macs": 1002,
+   "collisions": 0,
+   "null_ratio": 28.40729694369961,
+   "effective_bits": 10.378216815919295,
+   "drift_bits": 10.30881372240168,
+   "fitness": 10.495632819972286,
+   "null_control_ok": 1
+  },
+  {
    "f1": 100,
    "f2": 130,
    "duration": 0.5,
@@ -672,27 +693,6 @@
    "drift_bits": 10.303731070610171,
    "fitness": 10.493804990849876,
    "null_control_ok": 1
-  },
-  {
-   "f1": 100,
-   "f2": 130,
-   "duration": 0.5,
-   "drive": 4.0,
-   "adc_bits": 16,
-   "use_reference": 1,
-   "fr1": 90,
-   "fr2": 122,
-   "ref_drive": 3.331244871366323,
-   "effective_bits": 10.368556680155875,
-   "drift_bits": 10.281998132501034,
-   "rmse": 0.004997145889431356,
-   "latency": 0.5,
-   "energy": 8.487721729322514,
-   "decoder_macs": 1002,
-   "collisions": 0,
-   "null_ratio": 20.802554240871338,
-   "null_control_ok": 1,
-   "fitness": 10.478631079912667
   }
  ],
  "best": {
@@ -764,12 +764,18 @@
    "fitness": 10.574645281306678,
    "drift_bits": 10.408525028499469,
    "by": "device"
+  },
+  {
+   "at": "2027-01-01T04:50:36+00:00",
+   "fitness": 10.574645281306678,
+   "drift_bits": 10.408525028499469,
+   "by": "device"
   }
  ],
  "totals": {
-  "sessions": 6,
-  "setups": 1714,
-  "seconds": 236.60549999999256
+  "sessions": 7,
+  "setups": 1770,
+  "seconds": 252.89099999999257
  },
  "plans": [
   {
@@ -819,11 +825,19 @@
    "gained": 0.0019956105800602586,
    "setups": 461,
    "focusText": "80-140 Hz, 0.5 s, drive 3.50-4.00, 14-16 bits, with reference"
+  },
+  {
+   "at": "2027-01-01T04:50:36+00:00",
+   "by": "Groq (openai/gpt-oss-120b)",
+   "rationale": "Dive deeper with low\u2011frequency pairs",
+   "gained": 0.0,
+   "setups": 56,
+   "focusText": "20-50 Hz, 0.5 s, drive 3.50-4.00, 14-16 bits, with reference"
   }
  ],
  "shared": {
-  "rev": 7,
-  "updated": "2026-12-31T18:04:33+00:00"
+  "rev": 8,
+  "updated": "2027-01-01T04:50:36+00:00"
  },
  "scoring": "held-out:101-103x200"
 }
